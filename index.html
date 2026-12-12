@@ -1,0 +1,3579 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zuschnittoptimierer</title>
+<meta name="theme-color" content="#2b2620">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<script>
+  // Farbthema vor dem Zeichnen setzen, damit es beim Start nicht kurz aufblitzt
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem("zuschnitt-thema"); } catch (e) {}
+    if (t !== "hell" && t !== "dunkel")
+      t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dunkel" : "hell";
+    document.documentElement.dataset.thema = t;
+  })();
+</script>
+<style>
+  :root {
+    --holz: #8a6d3b;
+    --dunkel: #2b2620;      /* Schriftfarbe */
+    --papier: #faf7f2;      /* Seitenhintergrund */
+    --linie: #d9d2c5;
+    --akzent: #1f6f43;
+    --warn: #b3362a;
+    --karte: #ffffff;
+    --feld: #faf7f2;
+    --text2: #6b6255;       /* Nebentext */
+    --kopfBg: #2b2620;
+    --kopfText: #f3ede2;
+    --detailBg: #f8f4ec;
+    --gesperrt: #eee7da;
+    --warnBg: #fdeeec;
+    --warnRand: #eac6c1;
+    --zeichnung: #ffffff;   /* Hintergrund der Zeichnung */
+    --platte: #efe9dd;      /* Plattenflaeche */
+    --plattenRand: #8a6d3b;
+    --teilRand: #3d362c;
+    --nutzRand: #c4b489;
+    --rot: #b3362a;         /* Nullpunkt und Bezugsecken */
+    --splitter: #d98200;    /* Splitterstellen ohne Raeumschnitt in der Zeichnung */
+    --teilText: #2b2620;    /* Schrift auf den farbigen Teilen - immer dunkel */
+  }
+  :root[data-thema="dunkel"] {
+    --holz: #cda76a;
+    --dunkel: #e9e3d8;
+    --papier: #16140f;
+    --linie: #403a30;
+    --akzent: #3f9e6b;
+    --warn: #e8887a;
+    --karte: #201d17;
+    --feld: #2a261f;
+    --text2: #a79d8c;
+    --kopfBg: #0e0c09;
+    --kopfText: #e9e3d8;
+    --detailBg: #262219;
+    --gesperrt: #34302a;
+    --warnBg: #3a201d;
+    --warnRand: #6b3b34;
+    --zeichnung: #1b1913;
+    --platte: #322d24;
+    --plattenRand: #cda76a;
+    --teilRand: #14120e;
+    --nutzRand: #6d6250;
+    --rot: #e8574a;
+    --splitter: #f2a91e;
+  }
+  /* Sagt dem Browser, wie er Bedienelemente, Auswahllisten und Rollbalken
+     einfaerben soll - ohne das bleiben Eingaben schwarz auf dunklem Grund */
+  :root { color-scheme: light; }
+  :root[data-thema="dunkel"] { color-scheme: dark; }
+
+  /* Eingabefelder erben die Schriftfarbe nicht von selbst */
+  input, select, textarea, option {
+    color: var(--dunkel);
+    background-color: var(--feld);
+  }
+  option { background-color: var(--karte); }
+  ::placeholder { color: var(--text2); opacity: 1; }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, "Segoe UI", sans-serif;
+    background: var(--papier);
+    color: var(--dunkel);
+  }
+  header {
+    background: var(--kopfBg);
+    color: var(--kopfText);
+    padding: 14px 24px;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  header h1 { margin: 0; font-size: 1.35rem; letter-spacing: .3px; }
+  header span.untertitel { opacity: .65; font-size: .85rem; }
+  #btnThema {
+    margin-left: auto; align-self: center;
+    background: none; border: 1px solid rgba(255,255,255,.3); color: var(--kopfText);
+    padding: 6px 12px; font-size: .85rem;
+  }
+  #btnThema:hover { border-color: var(--holz); }
+  @media print { #btnThema { display: none; } }
+  main { max-width: 1100px; margin: 0 auto; padding: 18px 24px 60px; }
+
+  section.karte {
+    background: var(--karte);
+    border: 1px solid var(--linie);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-top: 18px;
+    overflow-x: auto;
+  }
+  section.karte h2 {
+    margin: 0 0 12px;
+    font-size: 1.02rem;
+    color: var(--holz);
+    text-transform: uppercase;
+    letter-spacing: .6px;
+  }
+
+  .einstellungen { display: flex; gap: 22px; flex-wrap: wrap; }
+  .feld { display: flex; flex-direction: column; gap: 4px; }
+  .feld label { font-size: .8rem; color: var(--text2); }
+  .feld input, .feld select {
+    width: 130px;
+    padding: 7px 9px;
+    border: 1px solid var(--linie);
+    border-radius: 6px;
+    font-size: 1rem;
+    background: var(--feld);
+  }
+  .feld select { width: 150px; }
+  .feld input:focus, .feld select:focus { outline: 2px solid var(--holz); border-color: transparent; }
+
+  table.teile { border-collapse: collapse; width: 100%; }
+  table.teile th, table.teile td {
+    padding: 6px 8px;
+    text-align: left;
+    border-bottom: 1px solid var(--linie);
+    font-size: .95rem;
+  }
+  table.teile th { font-size: .78rem; color: var(--text2); font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+  table.teile input[type=text] { width: 100%; min-width: 120px; }
+  table.teile input[type=number] { width: 90px; }
+  table.teile input {
+    padding: 6px 8px;
+    border: 1px solid var(--linie);
+    border-radius: 6px;
+    font-size: .95rem;
+    background: var(--feld);
+  }
+  table.teile input:focus { outline: 2px solid var(--holz); border-color: transparent; }
+  table.teile td.mitte { text-align: center; }
+  tr.detailzeile td { background: var(--detailBg); border-bottom: 1px solid var(--linie); }
+  .detail { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 10px 8px; font-size: .85rem; color: var(--text2); }
+  .detail label { display: flex; flex-direction: column; gap: 2px; font-size: .75rem; }
+  .detail input, .detail select { padding: 5px 7px; border: 1px solid var(--linie); border-radius: 6px; background: var(--karte); color: var(--dunkel); font-size: .9rem; }
+  .detail input { width: 90px; }
+  .detail input:disabled { background: var(--gesperrt); color: var(--text2); }
+  .detail svg.vorschau { width: 150px; height: 110px; background: var(--zeichnung); border: 1px solid var(--linie); border-radius: 6px; }
+  .schraegInfo { font-size: .78rem; max-width: 220px; }
+
+  .knopfreihe { display: flex; gap: 8px; flex-wrap: wrap; }
+  .schalter { display: flex; align-items: center; gap: 9px; font-size: .92rem; cursor: pointer; }
+  .schalter input { width: 18px; height: 18px; }
+  .feld.weit .schalter { font-size: .86rem; gap: 7px; margin-top: 3px; }
+  .feld.weit .schalter input { width: 16px; height: 16px; }
+  body:not(.mitKanten) .spalteKante { display: none; }
+  body:not(.mitLack) .spalteLack { display: none; }
+  /* "Erklärungen aus": die grauen Fließtexte verschwinden, die Zahlen bleiben */
+  body.knapp .erklaerung { display: none; }
+  #nachschlagen { margin-top: 10px; }
+  #nachschlagen p.hinweis { font-size: .84rem; margin-top: 8px; }
+  table.teile select.fKante { padding: 5px 6px; border: 1px solid var(--linie); border-radius: 6px;
+                              background: var(--feld); font-size: .88rem; max-width: 165px; }
+  td.fUmleimer { font-size: .88rem; color: var(--text2); white-space: nowrap; cursor: help; }
+  .kSchalter { display: inline-flex; gap: 6px; margin-left: 7px; vertical-align: middle; flex-wrap: wrap; }
+  .kGruppe { display: inline-flex; align-items: center; gap: 4px; }
+  .kGruppe b { font-size: .72rem; color: var(--holz); font-weight: 600; }
+  .elementNr { font-size: .78rem; color: var(--text2); white-space: nowrap; }
+  .kFeld { width: 78px; padding: 3px 5px; }
+  table.vorlagen .kFeld { width: 88px; }
+  #kantenBereich { margin-top: 14px; }
+  .unterkopf { margin: 0 0 2px; font-size: .9rem; color: var(--holz); }
+  .staerkenListe { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  .staerkeChip {
+    display: inline-flex; align-items: center; gap: 7px;
+    border: 1px solid var(--linie); border-radius: 20px;
+    padding: 5px 14px 5px 10px; font-size: .9rem; background: var(--feld);
+    cursor: pointer;
+  }
+  .staerkeChip input { width: 17px; height: 17px; margin: 0; }
+  .staerkeChip:hover { border-color: var(--holz); }
+  .kSchalter label {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: .75rem; color: var(--text2);
+    border: 1px solid var(--linie); border-radius: 5px; padding: 2px 4px;
+  }
+  .schieben { border: none; background: none; color: var(--text2); font-size: .8rem;
+              padding: 2px 4px; cursor: pointer; }
+  .schieben:hover { color: var(--holz); }
+  .kSchalter select { padding: 1px 2px; border: none; background: none; font-size: .85rem; }
+  table.vorlagen select { padding: 4px 6px; border: 1px solid var(--linie); border-radius: 6px;
+                          background: var(--feld); font-size: .9rem; }
+  #kantenSumme { margin-top: 12px; }
+  #lackBereich { margin-top: 14px; }
+  #lackVorgabe { margin-top: 8px; }
+  #spritzKopf, #projektKopf { margin-top: 20px; }
+  #kantenFaktorText { margin: 8px 0 0; font-size: .84rem; }
+  td.fLackM2 { font-size: .88rem; color: var(--text2); white-space: nowrap; cursor: help; }
+  table.teile select.fLack { padding: 5px 6px; border: 1px solid var(--linie); border-radius: 6px;
+                             background: var(--feld); font-size: .88rem; }
+  #lackSumme { margin-top: 16px; border-top: 1px solid var(--linie); padding-top: 12px; }
+  #lackSumme p.hinweis { font-size: .84rem; }
+  tr.eigeneKanten .kSchalter { outline: 2px solid var(--holz); outline-offset: 2px; border-radius: 6px; }
+  table.vorlagen input[type=text] { min-width: 130px; }
+  table.vorlagen input[type=number] { width: 78px; }
+  details.klapp { margin-top: 12px; font-size: .9rem; }
+  details.klapp summary { cursor: pointer; color: var(--holz); }
+  .farbchip {
+    display: inline-block;
+    width: 14px; height: 14px;
+    border-radius: 3px;
+    border: 1px solid rgba(0,0,0,.25);
+    vertical-align: -2px;
+  }
+
+  button {
+    font: inherit;
+    padding: 9px 16px;
+    border-radius: 7px;
+    border: 1px solid var(--linie);
+    background: var(--karte);
+    cursor: pointer;
+    color: var(--dunkel);
+  }
+  button:hover { border-color: var(--holz); }
+  button.primaer {
+    background: var(--akzent);
+    border-color: var(--akzent);
+    color: #fff;
+    font-weight: 600;
+    padding: 10px 22px;
+  }
+  button.primaer:hover { background: #185936; }
+  button.klein { padding: 4px 10px; font-size: .85rem; }
+  button.loeschen { color: var(--warn); border: none; background: none; font-size: 1.05rem; padding: 2px 6px; }
+  .aktionen { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; align-items: center; }
+
+  details.import { margin-top: 14px; font-size: .9rem; }
+  details.import summary { cursor: pointer; color: var(--holz); }
+  details.import textarea {
+    width: 100%; height: 110px; margin-top: 8px;
+    font-family: Consolas, monospace; font-size: .85rem;
+    border: 1px solid var(--linie); border-radius: 6px; padding: 8px;
+  }
+  details.import p { color: var(--text2); margin: 6px 0; }
+
+  #meldungen { margin-top: 14px; }
+  .warnung {
+    background: var(--warnBg);
+    border: 1px solid var(--warnRand);
+    color: var(--warn);
+    border-radius: 7px;
+    padding: 10px 14px;
+    margin-top: 8px;
+    font-size: .92rem;
+  }
+
+  /* ---- Fraeserpruefung: nichts stehen lassen oder einen tragfaehigen Steg ---- */
+  body.saegemodus .nurCnc { display: none; }
+  #teileAbstand[readonly] { color: var(--text2); border-style: dashed; }
+  #fraeserBefund { margin: 2px 0 10px; }
+  #fraeserBefund .gut {
+    border-left: 3px solid var(--nutzRand);
+    padding: 2px 0 2px 10px;
+    font-size: .82rem; color: var(--text2);
+  }
+  #fraeserBefund .warnung { margin-top: 6px; }
+  #fraeserBefund .warnung button { margin: 6px 0 2px; display: block; }
+  #fraeserBefund ul { margin: 5px 0 0; padding-left: 18px; }
+  #fraeserBefund li { margin: 1px 0; }
+  #gruppenInfo p.hinweis { margin: 3px 0 0; }
+  #gruppenInfo p.warnung { margin: 6px 0 0; font-size: .86rem; }
+  tr.teilzeile input.fSatz { width: 7em; }
+  tr.teilzeile input[readonly] { color: var(--text2); border-style: dashed; }
+
+  .zusammenfassung {
+    display: flex; gap: 26px; flex-wrap: wrap;
+    padding: 4px 0 10px;
+  }
+  .kennzahl { display: flex; flex-direction: column; }
+  .kennzahl b { font-size: 1.45rem; font-weight: 700; }
+  .kennzahl span { font-size: .78rem; color: var(--text2); text-transform: uppercase; letter-spacing: .4px; }
+
+  /* Kennzahlen je Platte: Verschnitt, Teile und Belegung gross, das Reststueck
+     als Nebeninformation grau daneben */
+  .zusammenfassung.proPlatte { gap: 22px; padding: 0 0 6px; }
+  .proPlatte .kennzahl b { font-size: 1.25rem; }
+  .proPlatte .kennzahl.grau b { font-size: .98rem; color: var(--text2); font-weight: 600; }
+  .kennzahl.grau b { color: var(--text2); font-weight: 600; font-size: 1.05rem; }
+
+  .platte { margin-top: 26px; }
+  .platte h3 { margin: 0 0 6px; font-size: 1rem; }
+  .platte svg {
+    width: 100%; height: auto; display: block;
+    border-radius: 6px;
+    background: var(--zeichnung);
+    cursor: grab;
+    touch-action: pan-y pinch-zoom;
+    user-select: none;
+  }
+  .platte svg:active { cursor: grabbing; }
+  .zoomleiste { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 8px; }
+  .zoomleiste .hinweis { margin: 0; }
+  @media print { .zoomleiste { display: none; } }
+  table.belegung { border-collapse: collapse; margin-top: 8px; font-size: .88rem; }
+  table.belegung th, table.belegung td { padding: 3px 14px 3px 0; text-align: left; }
+  table.belegung th { color: var(--text2); font-weight: 600; font-size: .75rem; text-transform: uppercase; }
+  table.belegung td.zahl, table.belegung th.zahl { text-align: right; }
+  p.hinweis { font-size: .78rem; color: var(--text2); margin: 6px 0 0; }
+  .platte h3 button { margin-left: 10px; vertical-align: 1px; }
+
+  footer { text-align: center; color: var(--text2); font-size: .8rem; margin-top: 40px; }
+
+  /* Eigene Rueckfrage (ersetzt alert/confirm/prompt) */
+  #dialog {
+    background: var(--karte); color: var(--dunkel);
+    border: 1px solid var(--linie); border-radius: 10px;
+    padding: 18px 20px; width: min(420px, calc(100vw - 32px));
+  }
+  #dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  #dialogText { margin: 0 0 14px; white-space: pre-line; }
+  #dialogEingabe {
+    width: 100%; margin-bottom: 14px; padding: 8px 10px; font: inherit; font-size: 16px;
+    border: 1px solid var(--linie); border-radius: 6px; background: var(--feld); color: var(--dunkel);
+  }
+  #dialogEingabe[hidden], #dialogAbbrechen[hidden] { display: none; }
+
+  /* ---- Handy: Tabellenzeilen werden zu Karten ---- */
+  @media (max-width: 760px) {
+    main { padding: 12px 12px 50px; }
+    header { padding: 12px 14px; }
+    section.karte { padding: 13px 13px; }
+
+    /* 16px verhindert, dass das Handy beim Antippen hineinzoomt */
+    input, select, button, textarea,
+    table.teile input, table.teile select, table.teile select.fKante,
+    .feld input, .feld select, .detail input, .detail select { font-size: 16px; }
+    button { min-height: 44px; }
+    button.klein { min-height: 38px; }
+    .feld input, .feld select { width: 100%; }
+    .feld { flex: 1 1 140px; }
+    .einstellungen { gap: 12px; }
+
+    table.teile { display: block; }
+    table.teile thead { display: none; }
+    table.teile tbody, table.teile tr, table.teile td { display: block; width: auto; }
+    table.teile tr.teilzeile, table.teile tr.vorlagenzeile {
+      position: relative;
+      border: 1px solid var(--linie);
+      border-radius: 10px;
+      padding: 8px 12px 10px;
+      margin-bottom: 12px;
+      background: var(--detailBg);
+    }
+    table.teile td {
+      border: none;
+      padding: 5px 0;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      text-align: left;
+    }
+    .kSchalter { flex: 1 1 100%; margin-left: 0; gap: 10px; }
+    .kSchalter label { font-size: .9rem; padding: 4px 8px; }
+    .kSchalter select { font-size: 16px; }
+    table.teile td::before {
+      content: attr(data-label);
+      flex: 0 0 44%;
+      font-size: .82rem;
+      color: var(--text2);
+    }
+    table.teile td.nr { font-weight: 600; padding-right: 40px; }
+    table.teile td.mitte { text-align: left; }
+    table.teile input[type=text], table.teile input[type=number], table.teile select.fKante {
+      flex: 1 1 auto; width: auto; min-width: 0; max-width: none;
+    }
+    table.teile input[type=checkbox] { width: 22px; height: 22px; }
+    table.teile td.loeschzelle { position: absolute; top: 4px; right: 6px; padding: 0; }
+    table.teile td.loeschzelle::before { content: none; }
+    .loeschen { font-size: 1.3rem; padding: 6px 10px; }
+
+    tr.detailzeile { display: block; margin: -18px 0 12px; }
+    tr.detailzeile td:first-child { display: none; }
+    tr.detailzeile td::before { content: none; }
+    .detail { flex-direction: column; align-items: stretch; gap: 10px; }
+    .detail label { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+    .detail input, .detail select { width: 55%; }
+    .detail svg.vorschau { width: 100%; height: 130px; }
+    .schraegInfo { max-width: none; }
+
+    .zusammenfassung { gap: 16px; }
+    .kennzahl b { font-size: 1.2rem; }
+    .proPlatte .kennzahl b { font-size: 1.05rem; }
+    .proPlatte .kennzahl.grau b { font-size: .9rem; }
+    .platte h3 { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+    .platte h3 button { margin-left: 0; }
+    table.belegung { font-size: .8rem; }
+  }
+
+  @media print {
+    /* Gedruckt wird immer hell, egal welches Thema auf dem Bildschirm laeuft */
+    :root, :root[data-thema="dunkel"] {
+      --dunkel: #000; --papier: #fff; --karte: #fff; --feld: #fff; --text2: #444;
+      --linie: #bbb; --zeichnung: #fff; --platte: #efe9dd; --plattenRand: #8a6d3b;
+      --teilRand: #3d362c; --nutzRand: #c4b489; --rot: #b3362a; --holz: #6b5430;
+      --splitter: #d98200;
+    }
+    header, .karte.eingabe, .aktionen, #meldungen, footer, button { display: none !important; }
+    body { background: #fff; }
+    main { max-width: none; padding: 0; }
+    section.karte { border: none; padding: 0; }
+    .platte { page-break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Zuschnittoptimierer</h1>
+  <span class="untertitel">Rechteckteile auf Platten verteilen &ndash; wenig Verschnitt</span>
+  <button type="button" id="btnThema" title="Zwischen hellem und dunklem Aussehen wechseln"></button>
+</header>
+<main>
+
+  <section class="karte eingabe" id="einstellungenKarte">
+    <h2>Einstellungen</h2>
+    <label class="schalter" for="erklaerungen">
+      <input type="checkbox" id="erklaerungen" checked>
+      Erkl&auml;rungen in der App anzeigen &ndash; die kleinen grauen Texte unter den Feldern.
+      Abschalten macht die Seite kurz; nachschlagen kannst du alles weiter unten.
+    </label>
+
+    <details class="klapp" id="nachschlagen">
+      <summary>Nachschlagen: Abst&auml;nde, Splitter und R&auml;umschnitte</summary>
+      <p class="hinweis">Jeder Au&szlig;enkonturschnitt fr&auml;st den <b>ganzen Fr&auml;serdurchmesser</b> aus dem
+      Zwischenraum heraus &ndash; vom Teil aus einen Durchmesser weit nach au&szlig;en. Nach dem ersten Teil steht also
+      nur noch <i>Abstand minus Fr&auml;ser</i> gegen das Nachbarteil, und dessen eigener Schnitt r&auml;umt genau das
+      weg. Deshalb reicht <b>Fr&auml;ser + Luft</b> (bei 8 mm Fr&auml;ser also 9 mm): nichts bleibt stehen, und weniger
+      Verschnitt geht nicht. Die Luft ist nur die Sicherheit, damit der erste Schnitt das Nachbarteil nicht streift.
+      Die Alternative ist <b>2 &times; Fr&auml;ser + Steg</b> &ndash; dann bleibt ein tragf&auml;higer Steg f&uuml;r das
+      Vakuum stehen. Schlecht ist allein der Bereich knapp &uuml;ber 2 &times; Fr&auml;ser: dort bleibt ein Splitter
+      stehen, der wegbricht und sich vom Vakuum l&ouml;st. Genau darauf pr&uuml;ft die App nach dem Optimieren jeden
+      Zwischenraum zwischen zwei Teilen. Der Plattenrand wird nicht gepr&uuml;ft &ndash; ein Abschnitt, der dort
+      wegfliegt, landet neben der Platte.</p>
+      <p class="hinweis"><b>Warum stehen manchmal 10 mm, obwohl 5 mm eingestellt sind?</b>
+      Der eingestellte Abstand ist der <i>kleinste</i>, nicht der einzige. Wo eine Reihe mit 800er Teilen neben zwei
+      Reihen mit 400ern endet, treffen sich zwei R&auml;nder, die um einen Abstand versetzt sind &ndash; dort bleibt
+      genau <b>2 &times; Abstand</b> &uuml;brig. Enger geht es nicht: das Teil, das nachr&uuml;cken m&uuml;sste,
+      h&auml;lt schon den vollen Abstand zu seinem eigenen Nachbarn ein. Solche doppelten L&uuml;cken sind bei
+      gemischten Lagen unvermeidlich &ndash; und weil 2 &times; Abstand fast immer knapp &uuml;ber 2 &times; Fr&auml;ser
+      liegt, werden sie als Splitter gemeldet. Dagegen helfen die <b>R&auml;umschnitte</b>.</p>
+      <p class="hinweis">Solche Splitterspalte fallen beim Verlegen an, sie lassen sich nicht einstellen. Dagegen gibt
+      es die zwei Schalter bei &bdquo;Platte &amp; Abst&auml;nde&ldquo;: <b>beim Verlegen meiden</b> nimmt unter mehreren
+      gleich guten Belegungen die mit den wenigsten Splitterstellen &ndash; die Plattenzahl bleibt dabei immer gleich,
+      es kann also nie eine Platte mehr kosten.
+      <b>R&auml;umschnitte erzeugen</b> legt f&uuml;r jede verbliebene Stelle eine gerade Bahn mittig in den Spalt:
+      der Fr&auml;ser r&auml;umt dort seinen vollen Durchmesser weg und kommt keinem Teil nahe, danach r&auml;umen
+      die Teilekonturen den Rest. Gefahren wird sie zuerst, solange die Platte noch ganz ist.</p>
+    </details>
+  </section>
+
+  <section class="karte eingabe">
+    <h2>Projekt</h2>
+    <div class="einstellungen">
+      <div class="feld">
+        <label for="projektAuswahl">Aktuelles Projekt</label>
+        <select id="projektAuswahl"></select>
+      </div>
+      <div class="feld">
+        <label>&nbsp;</label>
+        <div class="knopfreihe">
+          <button type="button" class="klein" id="btnProjektNeu">Neu</button>
+          <button type="button" class="klein" id="btnProjektUmbenennen">Umbenennen</button>
+          <button type="button" class="klein" id="btnProjektLoeschen">L&ouml;schen</button>
+          <button type="button" class="klein" id="btnExport">Als Datei sichern</button>
+          <button type="button" class="klein" id="btnImportDatei">Datei laden</button>
+          <input type="file" id="importDatei" accept=".json,application/json" hidden>
+        </div>
+      </div>
+    </div>
+    <p class="hinweis erklaerung">&bdquo;Als Datei sichern&ldquo; legt die St&uuml;ckliste als Datei ab &ndash; damit l&auml;sst
+    sie sich auf ein anderes Ger&auml;t bringen und dort mit &bdquo;Datei laden&ldquo; wieder &ouml;ffnen.</p>
+  </section>
+
+  <section class="karte eingabe">
+    <h2>Platte &amp; Abst&auml;nde</h2>
+    <div class="einstellungen">
+      <div class="feld">
+        <label for="plattenLaenge">Plattenl&auml;nge (mm)</label>
+        <input type="number" id="plattenLaenge" min="1" step="any" value="2800">
+      </div>
+      <div class="feld">
+        <label for="plattenBreite">Plattenbreite (mm)</label>
+        <input type="number" id="plattenBreite" min="1" step="any" value="2070">
+      </div>
+      <div class="feld">
+        <label for="randAbstand">Randabstand ringsum (mm)</label>
+        <input type="number" id="randAbstand" min="0" step="any" value="10">
+      </div>
+      <div class="feld">
+        <label for="schnittart" title="Wie wird zugeschnitten?">Zuschnittart</label>
+        <select id="schnittart">
+          <option value="frei" selected>CNC / Fr&auml;sen &ndash; frei</option>
+          <option value="saege">Plattens&auml;ge &ndash; durchgehende Schnitte</option>
+        </select>
+      </div>
+      <div class="feld nurCnc">
+        <label for="fraeser" title="Durchmesser des Fr&auml;sers, mit dem die Au&szlig;enkontur gefahren wird">Fr&auml;serdurchmesser (mm)</label>
+        <input type="number" id="fraeser" min="0" step="any" value="8">
+      </div>
+      <div class="feld nurCnc">
+        <label for="abstandRegel" title="Woraus ergibt sich der Abstand zwischen zwei Teilen?">Abstandsregel</label>
+        <select id="abstandRegel">
+          <option value="nichts" selected>nichts stehen lassen (Fr&auml;ser + Luft)</option>
+          <option value="steg">Steg stehen lassen (2 &times; Fr&auml;ser + Steg)</option>
+          <option value="frei">eigener Abstand</option>
+        </select>
+      </div>
+      <div class="feld nurCnc" id="luftFeld">
+        <label for="luftZugabe" title="Sicherheit, damit der erste Schnitt das Nachbarteil nicht streift">Luft zum Nachbarn (mm)</label>
+        <input type="number" id="luftZugabe" min="0" step="any" value="1">
+      </div>
+      <div class="feld nurCnc" id="stegFeld">
+        <label for="stegBreite" title="Schmaler als das darf nichts stehen bleiben. Gilt als Grenze f&uuml;r die Abstandsregel &bdquo;Steg stehen lassen&ldquo; UND als Splittergrenze bei der Fr&auml;serpr&uuml;fung.">Mindeststeg (mm)</label>
+        <input type="number" id="stegBreite" min="0" step="any" value="10">
+      </div>
+      <div class="feld">
+        <label for="teileAbstand" id="abstandLabel">Abstand Teil zu Teil (mm)</label>
+        <input type="number" id="teileAbstand" min="0" step="any" value="16">
+      </div>
+      <div class="feld nurCnc">
+        <label for="reihenfolge" title="In welcher Folge werden die Teile ausgefr&auml;st? Bestimmt Tabelle und DXF.">Fr&auml;sreihenfolge</label>
+        <select id="reihenfolge">
+          <option value="gross" selected>gr&ouml;&szlig;te Teile zuerst</option>
+          <option value="klein">kleinste Teile zuerst</option>
+          <option value="lage">nach Lage (X, dann Y)</option>
+        </select>
+      </div>
+      <div class="feld nurCnc weit">
+        <label>Splitter zwischen zwei Teilen</label>
+        <label class="schalter" for="splitterMeiden"
+               title="Unter mehreren gleich guten Belegungen wird die mit den wenigsten Splitterstellen genommen. Die Plattenzahl bleibt dabei immer gleich.">
+          <input type="checkbox" id="splitterMeiden" checked> beim Verlegen meiden</label>
+        <label class="schalter" for="raeumschnitte"
+               title="F&uuml;r jede Splitterstelle einen geraden Fr&auml;sweg mittig im Spalt - gefahren wird er zuerst, solange die Platte noch ganz ist.">
+          <input type="checkbox" id="raeumschnitte" checked> R&auml;umschnitte erzeugen</label>
+      </div>
+      <div class="feld">
+        <label for="nullpunkt">Nullpunkt (CNC)</label>
+        <select id="nullpunkt">
+          <option value="lu" selected>links unten</option>
+          <option value="lo">links oben</option>
+          <option value="ru">rechts unten</option>
+          <option value="ro">rechts oben</option>
+        </select>
+      </div>
+      <div class="feld">
+        <label for="bezugsecke" title="Auf welche Ecke jedes Teils beziehen sich die X/Y-Werte?">Bezugsecke der Teile</label>
+        <select id="bezugsecke">
+          <option value="lu" selected>links unten</option>
+          <option value="lo">links oben</option>
+          <option value="ru">rechts unten</option>
+          <option value="ro">rechts oben</option>
+        </select>
+      </div>
+    </div>
+    <p class="hinweis erklaerung">Der <b>Nullpunkt</b> ist der Maschinennullpunkt der Platte. Die <b>Bezugsecke</b> legt fest,
+    welche Ecke eines einzelnen Teils angefahren wird &ndash; darauf beziehen sich die X/Y-Werte in Zeichnung und
+    Tabelle. Sie ist in der Zeichnung als roter Punkt markiert.</p>
+    <p class="hinweis erklaerung nurCnc">Der eingestellte Teileabstand ist der <b>kleinste</b> Abstand &ndash;
+    wo Reihen verschieden breiter Teile aneinanderstoßen, bleiben auch mal 2 &times; Abstand &uuml;brig.
+    Warum das so ist und was Splitter und R&auml;umschnitte damit zu tun haben, steht oben unter
+    <b>Einstellungen &rarr; Nachschlagen</b>.</p>
+  </section>
+
+  <section class="karte eingabe">
+    <h2>Bekantung</h2>
+    <label class="schalter" for="kantenAn">
+      <input type="checkbox" id="kantenAn">
+      Umleimerbedarf berechnen &ndash; wie viele Meter Kante werden gebraucht?
+      Die Teilema&szlig;e bleiben unver&auml;ndert.
+    </label>
+
+    <div id="kantenBereich">
+      <h3 class="unterkopf">Meine Kantenst&auml;rken</h3>
+      <p class="hinweis erklaerung">Anhaken, welche Kanten du zur Verf&uuml;gung hast. Genau diese stehen in den Vorlagen und
+      in der St&uuml;ckliste zur Auswahl, und f&uuml;r jede steht unten die ben&ouml;tigte L&auml;nge.</p>
+      <div class="staerkenListe" id="staerkenListe"></div>
+
+      <div class="einstellungen" id="zugabeFeld">
+        <div class="feld">
+          <label for="kantenZugabe" title="&Uuml;berstand am Anfang und Ende jeder Kante">Zugabe je Kante (mm)</label>
+          <input type="number" id="kantenZugabe" min="0" step="any" value="50">
+        </div>
+      </div>
+      <div class="zusammenfassung" id="kantenSumme"></div>
+
+      <details class="klapp" id="vorlagenBox">
+      <summary>Vorlagen bearbeiten</summary>
+      <p class="hinweis erklaerung">Je Kante die St&auml;rke ausw&auml;hlen, &bdquo;&ndash;&ldquo; bedeutet keine Kante.
+      <b>L&auml;ngs</b> sind die beiden Kanten entlang der L&auml;nge (bei einer Seite vorne und hinten),
+      <b>quer</b> die beiden entlang der Breite (oben und unten). Beispiel Seite: l&auml;ngs 2 und 0,4,
+      quer 0,4 und 0,4. Die Vorlage wird automatisch nach dem Teilenamen gew&auml;hlt (&bdquo;Fachboden
+      links&ldquo; &rarr; &bdquo;Fachboden&ldquo;) und l&auml;sst sich in der St&uuml;ckliste pro Teil &auml;ndern.</p>
+      <table class="teile vorlagen">
+        <thead>
+          <tr>
+            <th>Bezeichnung</th>
+            <th title="Erste Kante entlang der L&auml;nge, z.&nbsp;B. vorne">l&auml;ngs 1</th>
+            <th title="Zweite Kante entlang der L&auml;nge, z.&nbsp;B. hinten">l&auml;ngs 2</th>
+            <th title="Erste Kante entlang der Breite, z.&nbsp;B. oben">quer 1</th>
+            <th title="Zweite Kante entlang der Breite, z.&nbsp;B. unten">quer 2</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="vorlagenListe"></tbody>
+      </table>
+      <div class="aktionen">
+        <button type="button" class="klein" id="btnVorlage">+ Vorlage</button>
+        <button type="button" class="klein" id="btnVorlagenSortieren">Alphabetisch sortieren</button>
+        <button type="button" class="klein" id="btnVorlagenZurueck">Vorlagen zur&uuml;cksetzen</button>
+      </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="karte eingabe">
+    <h2>Lackbedarf</h2>
+    <label class="schalter" for="lackAn">
+      <input type="checkbox" id="lackAn">
+      Lackbedarf berechnen &ndash; wie viele Beh&auml;ltnisse Decklack brauche ich?
+    </label>
+
+    <div id="lackBereich">
+      <p class="hinweis erklaerung">Gerechnet wird nur der <b>Decklack</b>, und zwar in ganzen
+      Beh&auml;ltnissen. Grundierung bleibt drau&szlig;en vor: die ist immer dieselbe und muss nicht
+      angemischt werden &ndash; ob davon ein Liter mehr im Regal steht, ist gleich. Beim Farblack ist es
+      umgekehrt: angemischt muss er im Projekt weg, sonst steht er herum, wird schlecht, und sp&auml;ter
+      wei&szlig; keiner mehr sicher, ob der Farbton derselbe war. Deshalb wird <b>immer aufgerundet</b>.</p>
+
+      <h3 class="unterkopf">Mein Erfahrungswert</h3>
+      <p class="hinweis erklaerung">Ein angemischtes Beh&auml;ltnis Decklack &ndash; wie weit kommst du
+      damit? Mehr braucht die App nicht, den Rest rechnet sie &uuml;ber die Fl&auml;che hoch.</p>
+      <div class="einstellungen">
+        <div class="feld">
+          <label for="refAnzahl">1 Beh&auml;ltnis reicht f&uuml;r &hellip; Teile</label>
+          <input type="number" id="refAnzahl" min="0" step="any" value="17">
+        </div>
+        <div class="feld">
+          <label for="refLaenge">L&auml;nge (mm)</label>
+          <input type="number" id="refLaenge" min="0" step="any" value="800">
+        </div>
+        <div class="feld">
+          <label for="refBreite">Breite (mm)</label>
+          <input type="number" id="refBreite" min="0" step="any" value="400">
+        </div>
+        <div class="feld">
+          <label for="refDicke">Dicke (mm)</label>
+          <input type="number" id="refDicke" min="0" step="any" value="6">
+        </div>
+        <div class="feld">
+          <label for="refSeiten">davon lackiert</label>
+          <select id="refSeiten">
+            <option value="1" selected>eine Seite</option>
+            <option value="2">beide Seiten</option>
+          </select>
+        </div>
+        <div class="feld weit">
+          <label>Kanten</label>
+          <label class="schalter" for="refKanten">
+            <input type="checkbox" id="refKanten" checked> ringsum mitlackiert</label>
+        </div>
+      </div>
+
+      <h3 class="unterkopf" id="spritzKopf">Spritzverlust</h3>
+      <p class="hinweis erklaerung">Wie viel vom Lack am Teil haften bleibt. An der schmalen Kante
+      geht viel mehr daneben als auf der Fl&auml;che. Den Verlust an sich enth&auml;lt dein
+      Erfahrungswert schon &ndash; gerechnet wird nur mit dem Unterschied zwischen Kante und Fl&auml;che.</p>
+      <div class="einstellungen">
+        <div class="feld">
+          <label for="haftFlaeche">Fl&auml;che: bleibt haften (%)</label>
+          <input type="number" id="haftFlaeche" min="1" max="100" step="any" value="60">
+        </div>
+        <div class="feld">
+          <label for="haftKante">Kante: bleibt haften (%)</label>
+          <input type="number" id="haftKante" min="1" max="100" step="any" value="20">
+        </div>
+      </div>
+      <p class="hinweis" id="kantenFaktorText"></p>
+
+      <h3 class="unterkopf" id="projektKopf">In diesem Projekt</h3>
+      <div class="einstellungen" id="lackVorgabe">
+        <div class="feld">
+          <label for="lackSeiten" title="Vorgabe f&uuml;r alle Teile &ndash; je Zeile in der St&uuml;ckliste &auml;nderbar">Lackierte Seiten</label>
+          <select id="lackSeiten">
+            <option value="1">eine Seite</option>
+            <option value="2" selected>beide Seiten</option>
+          </select>
+        </div>
+        <div class="feld weit">
+          <label>Kanten</label>
+          <label class="schalter" for="lackKanten" title="Vorgabe f&uuml;r alle Teile &ndash; je Zeile in der St&uuml;ckliste &auml;nderbar">
+            <input type="checkbox" id="lackKanten" checked> ringsum mitlackieren</label>
+        </div>
+        <div class="feld">
+          <label for="lackDicke">Dicke der Teile (mm)</label>
+          <input type="number" id="lackDicke" min="0" step="any" value="19">
+        </div>
+      </div>
+
+      <div id="lackSumme"></div>
+    </div>
+  </section>
+
+  <section class="karte eingabe">
+    <h2>St&uuml;ckliste</h2>
+    <table class="teile">
+      <thead>
+        <tr>
+          <th>Nr.</th>
+          <th>Teil</th>
+          <th>L&auml;nge (mm)</th>
+          <th>Breite (mm)</th>
+          <th>Anzahl</th>
+          <th title="Teile mit demselben Gruppennamen geh&ouml;ren zusammen. Die Teile eines fertigen Elements landen immer auf derselben Platte.">Gruppe</th>
+          <th class="spalteKante" title="Welche Kanten bekommen Umleimer? Vorlage aus der Bekantung.">Kanten</th>
+          <th class="spalteKante" title="Ben&ouml;tigte Umleimerl&auml;nge f&uuml;r alle St&uuml;ck dieser Zeile">Umleimer</th>
+          <th class="spalteLack" title="Wie viele Seiten dieses Teils werden lackiert, und die Kanten auch? &bdquo;automatisch&ldquo; nimmt die Vorgabe aus dem Lackbedarf.">Lack</th>
+          <th class="spalteLack" title="Zu lackierende Fl&auml;che f&uuml;r alle St&uuml;ck dieser Zeile &ndash; Seiten plus lackierte Kanten">Lackfl&auml;che</th>
+          <th title="Darf das Teil um 90&deg; gedreht werden? Bei Faserrichtung/Dekor abschalten.">drehbar</th>
+          <th title="Eine Ecke des Teils schr&auml;g abschneiden">Schr&auml;ge</th>
+          <th title="Fl&auml;che eines einzelnen Teils im Verh&auml;ltnis zur Plattenfl&auml;che">% Platte</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="teileListe"></tbody>
+    </table>
+    <datalist id="satzNamen"></datalist>
+    <p class="hinweis erklaerung">Eine <b>Gruppe</b> fasst Teile zusammen, die zusammen verbaut werden &ndash; etwa die zwei
+    Schenkel eines L-Winkels oder Boden und Seiten eines U-Elements. Die Teile eines fertigen Elements landen
+    immer auf <b>derselben Platte</b>, sodass du es direkt nach dem Fr&auml;sen zusammenleimen kannst &ndash;
+    wo sie dort liegen, entscheidet der Verschnitt.
+    Die Anzahlen sind frei: trag ein, wie viele St&uuml;ck du insgesamt brauchst. Wie viele fertige Elemente das
+    sind, rechnet die App aus &ndash; aus 3 &times; Boden und 6 &times; Seite werden 3 Elemente zu je 1 + 2 Teilen.
+    Feld leer = einzelnes Teil.</p>
+    <div id="gruppenInfo"></div>
+
+    <div class="aktionen">
+      <button type="button" id="btnZeile">+ Teil hinzuf&uuml;gen</button>
+      <button type="button" class="primaer" id="btnOptimieren">Optimieren</button>
+      <button type="button" id="btnDrucken">Drucken</button>
+      <button type="button" id="btnLeeren">Liste leeren</button>
+    </div>
+
+    <details class="import">
+      <summary>Stückliste einfügen (z.&nbsp;B. aus Excel kopiert)</summary>
+      <p>Eine Zeile pro Teil, Spalten mit Tab oder Semikolon getrennt:<br>
+      <code>Name&nbsp;;&nbsp;L&auml;nge&nbsp;;&nbsp;Breite&nbsp;;&nbsp;Anzahl</code> &ndash; Name und Anzahl d&uuml;rfen fehlen.</p>
+      <textarea id="importText" placeholder="Seite&#9;720&#9;600&#9;2&#10;Boden&#9;1164&#9;580&#9;2"></textarea>
+      <div class="aktionen">
+        <button type="button" class="klein" id="btnImport">&Uuml;bernehmen (an Liste anh&auml;ngen)</button>
+      </div>
+    </details>
+
+    <div id="meldungen"></div>
+  </section>
+
+  <section class="karte" id="ergebnisKarte" style="display:none">
+    <h2>Ergebnis</h2>
+    <div class="zusammenfassung" id="zusammenfassung"></div>
+    <p class="hinweis" id="kantenHinweis"></p>
+    <p class="hinweis" id="lackHinweis"></p>
+    <div id="fraeserBefund"></div>
+    <div id="platten"></div>
+  </section>
+
+  <footer>L&auml;uft komplett lokal im Browser &ndash; Eingaben werden automatisch gespeichert.<br>
+  <small>Stand <b>12.12.2026</b> &ndash; <b>als App installierbar</b> (eigenes Symbol, startet
+  auch ohne Netz, l&auml;dt neue Fassungen selbst nach).
+  Davor: Lackbedarf mit Kanten (Dicke, Spritzverlust).
+  Steht hier ein &auml;lteres Datum, zeigt der
+  Browser eine alte Fassung: mit <b>Strg</b>&nbsp;+&nbsp;<b>Umschalt</b>&nbsp;+&nbsp;<b>R</b> neu laden.</small></footer>
+</main>
+
+<!-- Eigene Rueckfrage statt alert/confirm/prompt - die verschluckt der Browser,
+     wenn die App als veroeffentlichte Seite in einem Rahmen laeuft -->
+<dialog id="dialog">
+  <form method="dialog">
+    <p id="dialogText"></p>
+    <input type="text" id="dialogEingabe" autocomplete="off">
+    <div class="knopfreihe">
+      <button value="ok" id="dialogOk" class="primaer">OK</button>
+      <button value="abbrechen" id="dialogAbbrechen">Abbrechen</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+
+/* ---------- Farben je Teiletyp ---------- */
+const FARBEN = ["#7fb3d5","#f5b971","#a3c9a8","#e59c9c","#c8b6e2","#f2d16b",
+                "#8fd0c6","#d9a679","#b5c7e8","#e8b4d1","#b8d68f","#d8c8a8"];
+
+/* ---------- Bekantung: Vorlagen je Teileart ----------
+   v/h = die beiden Laengskanten (verkuerzen die Breite),
+   l/r = die Stirnseiten (verkuerzen die Laenge). */
+/* Je Vorlage vier Kanten mit eigener Staerke (0 = keine Kante):
+   l1/l2 = die beiden Laengskanten, q1/q2 = die beiden Querkanten.
+   Reihenfolge wie vom Nutzer vorgegeben, aenderbar mit den Pfeilen. */
+const VORLAGEN_START = [
+  { name: "Seite",                 l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "Boden",                 l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "Deckel",                l1: 2, l2: 2, q1: 2, q2: 2 },
+  { name: "Rückwand",              l1: 0, l2: 0, q1: 0, q2: 0 },
+  { name: "Sockel",                l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "Sockel Gehrung",        l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "Mittelseite",           l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "Fachboden",             l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "Blende",                l1: 2, l2: 2, q1: 2, q2: 2 },
+  { name: "Front",                 l1: 2, l2: 2, q1: 2, q2: 2 },
+  { name: "Merivobox Boden",       l1: 0, l2: 0, q1: 0, q2: 0 },
+  { name: "Merivobox Hinterstück", l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "Traverse",              l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "Stollen",               l1: 2, l2: 0, q1: 0, q2: 0 },
+  { name: "ohne Kante",            l1: 0, l2: 0, q1: 0, q2: 0 }
+];
+
+// Kantenstaerken, die immer im Bedarfsbalken stehen - auch wenn gerade ungenutzt
+const STANDARD_STAERKEN = [2, 0.8, 0.4];
+
+function nachAlphabet(a, b) { return a.localeCompare(b, "de", { sensitivity: "base" }); }
+
+/* Gespeicherte Vorlagen aelterer Fassungen uebernehmen:
+   - ganz frueh: vier Haken v/h/l/r plus eine Staerke
+   - danach:     Zaehler laengs/quer plus eine Staerke, mehrere Zeilen je Name
+   Beides wird auf die vier Einzelkanten verteilt. */
+function vorlagenAusSpeicher(roh) {
+  if (!roh || !roh.length) return VORLAGEN_START.map(vl => ({ ...vl }));
+  if (roh[0].l1 !== undefined) return roh.map(vl => ({ ...vl }));
+  const namen = [];
+  for (const vl of roh) if (!namen.includes(vl.name)) namen.push(vl.name);
+  return namen.map(name => {
+    const laengs = [], quer = [];
+    for (const vl of roh.filter(v => v.name === name)) {
+      const anzL = vl.laengs !== undefined ? vl.laengs : (vl.v ? 1 : 0) + (vl.h ? 1 : 0);
+      const anzQ = vl.quer !== undefined ? vl.quer : (vl.l ? 1 : 0) + (vl.r ? 1 : 0);
+      for (let i = 0; i < anzL; i++) laengs.push(vl.staerke || 0);
+      for (let i = 0; i < anzQ; i++) quer.push(vl.staerke || 0);
+    }
+    return { name, l1: laengs[0] || 0, l2: laengs[1] || 0, q1: quer[0] || 0, q2: quer[1] || 0 };
+  });
+}
+
+/* ---------- Verfuegbare Kantenstaerken ----------
+   Feste Auswahl zum Anhaken; nur die angehakten stehen spaeter zur Wahl. */
+const FESTE_STAERKEN = [0.4, 0.8, 1, 2];
+let verfuegbareStaerken = [...STANDARD_STAERKEN];
+
+function zeigeStaerken() {
+  // aus alten Staenden uebernommene Staerken bleiben sichtbar, damit keine still verschwindet
+  const liste = [...new Set([...FESTE_STAERKEN, ...verfuegbareStaerken])].sort((a, b) => a - b);
+  el("staerkenListe").innerHTML = liste.map(s =>
+    '<label class="staerkeChip"><input type="checkbox" data-staerke="' + s + '"' +
+    (verfuegbareStaerken.includes(s) ? " checked" : "") + ">" + fmtMm(s) + " mm</label>").join("");
+  el("staerkenListe").querySelectorAll("input").forEach(feld =>
+    feld.addEventListener("change", () => umschalteStaerke(feld)));
+}
+
+// Naechstbeste noch angehakte Staerke - lieber dicker als duenner
+function ersatzStaerkeFuer(staerke, uebrig) {
+  const dicker = uebrig.filter(s => s > staerke).sort((a, b) => a - b);
+  if (dicker.length) return dicker[0];
+  const duenner = uebrig.filter(s => s < staerke).sort((a, b) => b - a);
+  return duenner.length ? duenner[0] : null;
+}
+
+// Eine Kantenstaerke in allen Vorlagen und allen abweichenden Teilen austauschen
+function ersetzeStaerkeUeberall(von, nach) {
+  const tauschen = obj => {
+    for (const k of ["l1", "l2", "q1", "q2"]) if (obj[k] === von) obj[k] = nach;
+    return obj;
+  };
+  const alle = alleVorlagenzeilen().map(vl => tauschen({ ...vl }));
+  vorlagenListe.innerHTML = "";
+  alle.forEach(vl => neueVorlage(vl));
+  for (const tr of teileListe.querySelectorAll("tr.teilzeile")) {
+    if (!tr.dataset.eigen) continue;
+    const e = tauschen(eigeneKantenVon(tr, null));
+    tr.dataset.eigen = e.l1 + "," + e.l2 + "|" + e.q1 + "," + e.q2;
+  }
+}
+
+async function umschalteStaerke(feld) {
+  const staerke = parseFloat(feld.dataset.staerke);
+  if (feld.checked) {
+    if (!verfuegbareStaerken.includes(staerke)) verfuegbareStaerken.push(staerke);
+  } else {
+    const uebrig = verfuegbareStaerken.filter(s => s !== staerke);
+    const benutzt = staerkeBenutztVon(staerke);
+    if (benutzt.length) {
+      const ersatz = ersatzStaerkeFuer(staerke, uebrig);
+      if (ersatz === null) {
+        feld.checked = true;
+        await hinweis("Es muss mindestens eine Kantenstärke angehakt bleiben.");
+        return;
+      }
+      if (!await frage(fmtMm(staerke) + " mm wird verwendet bei: " + benutzt.join(", ") +
+                       ".\n\nDiese Kanten auf " + fmtMm(ersatz) + " mm umstellen?")) {
+        feld.checked = true;
+        return;
+      }
+      ersetzeStaerkeUeberall(staerke, ersatz);
+    }
+    verfuegbareStaerken = uebrig;
+  }
+  verfuegbareStaerken.sort((a, b) => b - a);
+  aktualisiereKantenFelder();
+  speichern();
+}
+
+// Wo wird eine Staerke gerade verwendet?
+function staerkeBenutztVon(staerke) {
+  const namen = leseVorlagen()
+    .filter(vl => [vl.l1, vl.l2, vl.q1, vl.q2].some(w => w === staerke))
+    .map(vl => vl.name);
+  const eigene = [...teileListe.querySelectorAll("tr.teilzeile")].some(tr => {
+    if (!tr.dataset.eigen) return false;
+    const e = eigeneKantenVon(tr, null);
+    return [e.l1, e.l2, e.q1, e.q2].some(w => w === staerke);
+  });
+  if (eigene) namen.push("einzelne Teile");
+  return namen;
+}
+
+// Auswahlfeld fuer eine Kantenstaerke; leerer Wert bedeutet "keine Kante"
+function staerkeFeld(klasse, wert) {
+  const werte = [...new Set([...verfuegbareStaerken, ...(wert > 0 ? [wert] : [])])].sort((a, b) => b - a);
+  return '<select class="' + klasse + ' kFeld"><option value="">–</option>' +
+    werte.map(s => '<option value="' + s + '"' + (s === wert ? " selected" : "") + ">" +
+                   fmtMm(s) + " mm</option>").join("") + "</select>";
+}
+
+// Nach einer Aenderung der verfuegbaren Staerken alle Auswahlfelder neu aufbauen
+function aktualisiereKantenFelder() {
+  const alle = alleVorlagenzeilen();
+  vorlagenListe.innerHTML = "";
+  alle.forEach(vl => neueVorlage(vl));
+  for (const tr of teileListe.querySelectorAll("tr.teilzeile"))
+    delete tr.querySelector(".kSchalter").dataset.fertig;
+  fuelleKantenAuswahl();
+  aktualisiereZeilen();
+}
+
+const vorlagenListe = document.getElementById("vorlagenListe");
+
+function neueVorlage(vl) {
+  const tr = document.createElement("tr");
+  tr.className = "vorlagenzeile";
+  tr.innerHTML =
+    '<td data-label="Bezeichnung"><input type="text" class="vName" placeholder="z. B. Fachboden"></td>' +
+    '<td class="mitte" data-label="längs 1">' + staerkeFeld("vL1", vl.l1) + "</td>" +
+    '<td class="mitte" data-label="längs 2">' + staerkeFeld("vL2", vl.l2) + "</td>" +
+    '<td class="mitte" data-label="quer 1">' + staerkeFeld("vQ1", vl.q1) + "</td>" +
+    '<td class="mitte" data-label="quer 2">' + staerkeFeld("vQ2", vl.q2) + "</td>" +
+    '<td class="loeschzelle">' +
+    '<button type="button" class="schieben hoch" title="Vorlage nach oben">&#9650;</button>' +
+    '<button type="button" class="schieben runter" title="Vorlage nach unten">&#9660;</button>' +
+    '<button type="button" class="loeschen" title="Vorlage entfernen">&#10005;</button></td>';
+  tr.querySelector(".vName").value = vl.name;
+  tr.querySelector(".loeschen").addEventListener("click", () => {
+    tr.remove();
+    fuelleKantenAuswahl();
+    aktualisiereZeilen();
+    speichern();
+  });
+  tr.querySelector(".hoch").addEventListener("click", () => verschiebeVorlage(tr, -1));
+  tr.querySelector(".runter").addEventListener("click", () => verschiebeVorlage(tr, 1));
+  vorlagenListe.appendChild(tr);
+  return tr;
+}
+
+// Alle Zeilen roh lesen - auch namenlose, damit beim Umordnen nichts verlorengeht
+function alleVorlagenzeilen() {
+  const zahl = (tr, k) => parseFloat(tr.querySelector(k).value) || 0;
+  return [...vorlagenListe.querySelectorAll("tr.vorlagenzeile")].map(tr => ({
+    name: tr.querySelector(".vName").value,
+    l1: zahl(tr, ".vL1"), l2: zahl(tr, ".vL2"),
+    q1: zahl(tr, ".vQ1"), q2: zahl(tr, ".vQ2")
+  }));
+}
+
+// Liste in der angegebenen Reihenfolge neu aufbauen
+function ordneVorlagen(neueFolge) {
+  vorlagenListe.innerHTML = "";
+  neueFolge.forEach(vl => neueVorlage(vl));
+  fuelleKantenAuswahl();
+  aktualisiereZeilen();
+  speichern();
+}
+
+function sortiereVorlagen() {
+  ordneVorlagen(alleVorlagenzeilen()
+    .sort((a, b) => (!a.name.trim()) - (!b.name.trim()) || nachAlphabet(a.name, b.name)));
+}
+
+// Eine Vorlage um eine Stelle verschieben
+function verschiebeVorlage(tr, richtung) {
+  const alle = alleVorlagenzeilen();
+  const i = [...vorlagenListe.querySelectorAll("tr.vorlagenzeile")].indexOf(tr);
+  const j = i + richtung;
+  if (i < 0 || j < 0 || j >= alle.length) return;
+  alle.splice(j, 0, alle.splice(i, 1)[0]);
+  ordneVorlagen(alle);
+}
+
+function leseVorlagen() {
+  return alleVorlagenzeilen()
+    .map(vl => ({ ...vl, name: vl.name.trim() }))
+    .filter(vl => vl.name);
+}
+
+/* Der laengste im Teilenamen enthaltene Vorlagenname gewinnt:
+   "Fachboden links" trifft "Fachboden", nicht "Boden". */
+function passenderVorlagenName(teilName, vorlagen) {
+  const suche = (teilName || "").toLowerCase();
+  let treffer = null;
+  for (const vl of vorlagen)
+    if (suche.includes(vl.name.toLowerCase()) && (!treffer || vl.name.length > treffer.length))
+      treffer = vl.name;
+  return treffer;
+}
+
+function vorlagenNamen(vorlagen) {
+  const gesehen = [];
+  for (const vl of vorlagen) if (!gesehen.includes(vl.name)) gesehen.push(vl.name);
+  return gesehen;
+}
+
+/* Benoetigte Umleimerlaenge eines Teils in mm, aufgeteilt nach Kantenstaerke.
+   kanten = { l1, l2, q1, q2 } - je Kante die Staerke, 0 heisst keine Kante. */
+function kantenLaengen(kanten, laenge, breite, schraege, ecke, dx, dy) {
+  const leer = { proStaerke: [], je: [], gerade: 0, schraeg: 0, anzahl: 0 };
+  if (!kanten) return leer;
+  const alle = [
+    ["längs", kanten.l1, laenge, dx], ["längs", kanten.l2, laenge, dx],
+    ["quer", kanten.q1, breite, dy], ["quer", kanten.q2, breite, dy]
+  ].filter(k => k[1] > 0);
+  if (!alle.length) return leer;
+  const hatSchraege = schraege && dx > 0 && dy > 0 && !!ecke;
+
+  /* Eine abgeschnittene Ecke verkuerzt genau eine Laengs- und eine Querkante.
+     Welche das ist, laesst sich nur zuordnen, wenn beide Kanten der Richtung
+     dieselbe Staerke haben - sonst rechnen wir voll. Lieber etwas zu viel. */
+  const kuerzbar = (a, b) => hatSchraege && a > 0 && a === b;
+  const kuerzeLaengs = kuerzbar(kanten.l1, kanten.l2);
+  const kuerzeQuer = kuerzbar(kanten.q1, kanten.q2);
+
+  const proStaerke = new Map();
+  const hole = st => {
+    if (!proStaerke.has(st)) proStaerke.set(st, { staerke: st, gerade: 0, schraeg: 0, anzahl: 0, je: [] });
+    return proStaerke.get(st);
+  };
+  let schonGekuerzt = { "längs": false, quer: false };
+  for (const [wort, staerke, voll, kuerzung] of alle) {
+    const e = hole(staerke);
+    const darfKuerzen = wort === "längs" ? kuerzeLaengs : kuerzeQuer;
+    const kurz = darfKuerzen && schonGekuerzt[wort];
+    if (darfKuerzen) schonGekuerzt[wort] = true;
+    const l = Math.max(0, kurz ? voll - kuerzung : voll);
+    e.gerade += l; e.anzahl++;
+    e.je.push([wort + (kurz ? " (verkürzt)" : ""), l]);
+  }
+  // Die Schraegkante bekommt die staerkste beteiligte Kante
+  let schraeg = 0;
+  if (hatSchraege) {
+    schraeg = Math.hypot(dx, dy);
+    const e = hole(Math.max(...alle.map(k => k[1])));
+    e.schraeg += schraeg; e.anzahl++;
+    e.je.push(["Schräge", schraeg]);
+  }
+  const liste = [...proStaerke.values()].filter(e => e.anzahl > 0).sort((a, b) => b.staerke - a.staerke);
+  return {
+    proStaerke: liste,
+    je: liste.flatMap(e => e.je.map(([k, l]) =>
+      [k + (liste.length > 1 ? " (" + fmtMm(e.staerke) + " mm)" : ""), l])),
+    gerade: liste.reduce((s, e) => s + e.gerade, 0),
+    schraeg,
+    anzahl: liste.reduce((s, e) => s + e.anzahl, 0)
+  };
+}
+
+// Summiert den Umleimerbedarf nach Kantenstaerke
+function umleimerBedarf(teile) {
+  const nachStaerke = new Map();
+  for (const t of teile) {
+    if (!(t.anzahl > 0) || !t.kantenProStaerke) continue;
+    for (const e of t.kantenProStaerke) {
+      const z = nachStaerke.get(e.staerke) || { netto: 0, mitZugabe: 0, schraeg: 0 };
+      const laenge = e.gerade + e.schraeg;
+      z.netto += t.anzahl * laenge;
+      z.mitZugabe += t.anzahl * (laenge + e.zugabe);
+      z.schraeg += t.anzahl * e.schraeg;
+      nachStaerke.set(e.staerke, z);
+    }
+  }
+  return nachStaerke;
+}
+
+// Vorlage einer Zeile ohne Beruecksichtigung eigener Kanten
+function grundGruppe(tr, name, vorlagen) {
+  const gewaehlt = tr.querySelector(".fKante").value;
+  const vlName = gewaehlt || passenderVorlagenName(name, vorlagen);
+  const vl = vlName ? vorlagen.find(v => v.name === vlName) : null;
+  return { name: vlName || null,
+           kanten: vl ? { l1: vl.l1, l2: vl.l2, q1: vl.q1, q2: vl.q2 } : null };
+}
+
+/* Tatsaechlich geltende Kanten einer Zeile. Eine Abweichung steht in
+   tr.dataset.eigen als "2,0.4|0.4,0.4" (laengs1,laengs2|quer1,quer2). */
+function vorlageFuerZeile(tr, name, vorlagen) {
+  const g = grundGruppe(tr, name, vorlagen);
+  const eigen = eigeneKantenVon(tr, g.kanten);
+  if (!eigen) return g;
+  return { name: g.name ? g.name + " – angepasst" : "eigene Kanten", kanten: eigen };
+}
+
+/* Versteht auch die aelteren Formate:
+   "2:1,0;0.4:1,2" (Staerke:laengs,quer), "21" und "1010" (nur Anzahlen). */
+function eigeneKantenVon(tr, grundKanten) {
+  const eigen = tr.dataset.eigen;
+  if (!eigen) return null;
+  if (eigen.includes("|")) {
+    const [l, q] = eigen.split("|");
+    const [l1, l2] = l.split(",").map(Number), [q1, q2] = q.split(",").map(Number);
+    return { l1: l1 || 0, l2: l2 || 0, q1: q1 || 0, q2: q2 || 0 };
+  }
+  const laengs = [], quer = [];
+  if (eigen.includes(":")) {
+    for (const teil of eigen.split(";")) {
+      const [st, rest] = teil.split(":");
+      const [la, qu] = rest.split(",").map(Number);
+      const staerke = parseFloat(st) || 0;
+      for (let i = 0; i < (la || 0); i++) laengs.push(staerke);
+      for (let i = 0; i < (qu || 0); i++) quer.push(staerke);
+    }
+  } else {
+    const z = eigen.split("").map(Number);
+    const st = grundKanten ? (grundKanten.l1 || grundKanten.q1 || 2) : 2;
+    const anzL = z.length === 4 ? z[0] + z[1] : z[0];
+    const anzQ = z.length === 4 ? z[2] + z[3] : z[1];
+    for (let i = 0; i < anzL; i++) laengs.push(st);
+    for (let i = 0; i < anzQ; i++) quer.push(st);
+  }
+  return { l1: laengs[0] || 0, l2: laengs[1] || 0, q1: quer[0] || 0, q2: quer[1] || 0 };
+}
+
+// Nach einer Aenderung an den vier Feldern: Abweichung von der Vorlage merken
+function merkeEigeneKanten(tr) {
+  const zahl = k => parseFloat(tr.querySelector(k).value) || 0;
+  const eigen = { l1: zahl(".kL1"), l2: zahl(".kL2"), q1: zahl(".kQ1"), q2: zahl(".kQ2") };
+  const grund = grundGruppe(tr, tr.querySelector(".fName").value.trim(), leseVorlagen()).kanten;
+  const gleich = grund
+    ? ["l1", "l2", "q1", "q2"].every(k => eigen[k] === grund[k])
+    : !eigen.l1 && !eigen.l2 && !eigen.q1 && !eigen.q2;
+  if (gleich) delete tr.dataset.eigen;
+  else tr.dataset.eigen = eigen.l1 + "," + eigen.l2 + "|" + eigen.q1 + "," + eigen.q2;
+}
+
+// Die vier Kantenfelder einer Stuecklistenzeile aufbauen und fuellen
+function baueKantenFelder(tr, kanten) {
+  const behaelter = tr.querySelector(".kSchalter");
+  const k = kanten || { l1: 0, l2: 0, q1: 0, q2: 0 };
+  const sig = verfuegbareStaerken.join(",") + "#" + [k.l1, k.l2, k.q1, k.q2].join(",");
+  if (behaelter.dataset.fertig === sig) return;
+  if (behaelter.contains(document.activeElement)) return; // nicht waehrend der Eingabe umbauen
+  behaelter.dataset.fertig = sig;
+  behaelter.innerHTML =
+    '<span class="kGruppe"><b>längs</b>' + staerkeFeld("kL1", k.l1) + staerkeFeld("kL2", k.l2) + "</span>" +
+    '<span class="kGruppe"><b>quer</b>' + staerkeFeld("kQ1", k.q1) + staerkeFeld("kQ2", k.q2) + "</span>";
+  behaelter.querySelectorAll("select").forEach(feld =>
+    feld.addEventListener("change", () => merkeEigeneKanten(tr)));
+}
+
+// Auswahlfelder in der Stueckliste neu befuellen, Auswahl beibehalten
+// Reihenfolge wie in der Vorlagenliste, damit die eigene Ordnung erhalten bleibt
+function fuelleKantenAuswahl() {
+  const namen = vorlagenNamen(leseVorlagen());
+  for (const tr of teileListe.querySelectorAll("tr.teilzeile")) {
+    const sel = tr.querySelector(".fKante");
+    const alt = sel.value;
+    sel.innerHTML = '<option value="">automatisch</option>' +
+      namen.map(n => '<option value="' + esc(n) + '">' + esc(n) + "</option>").join("");
+    if (alt && namen.includes(alt)) sel.value = alt;
+  }
+}
+
+/* ---------- Stückliste (Tabellenzeilen) ---------- */
+const teileListe = document.getElementById("teileListe");
+
+function neueZeile(teil) {
+  teil = teil || { name: "", laenge: "", breite: "", anzahl: 1, drehbar: true };
+  const tr = document.createElement("tr");
+  tr.className = "teilzeile";
+  tr.innerHTML =
+    '<td class="nr"></td>' +
+    '<td data-label="Teil"><input type="text" class="fName" placeholder="z. B. Seite"></td>' +
+    '<td data-label="Länge (mm)"><input type="number" class="fLaenge" min="1" step="any"></td>' +
+    '<td data-label="Breite (mm)"><input type="number" class="fBreite" min="1" step="any"></td>' +
+    '<td data-label="Anzahl"><input type="number" class="fAnzahl" min="0" step="1"></td>' +
+    '<td data-label="Gruppe"><input type="text" class="fSatz" list="satzNamen" placeholder="&ndash;" ' +
+    'title="Gleicher Name = eine Gruppe, z. B. ein L-Winkel aus zwei Teilen"></td>' +
+    '<td class="spalteKante" data-label="Kanten"><select class="fKante"></select>' +
+    '<span class="kSchalter"></span></td>' +
+    '<td class="spalteKante fUmleimer" data-label="Umleimer">&ndash;</td>' +
+    '<td class="spalteLack" data-label="Lack"><select class="fLack">' +
+    '<option value="">automatisch</option><option value="0">kein Lack</option>' +
+    '<option value="1">1 Seite</option><option value="1k">1 Seite + Kanten</option>' +
+    '<option value="2">2 Seiten</option><option value="2k">2 Seiten + Kanten</option></select></td>' +
+    '<td class="spalteLack fLackM2" data-label="Lackfläche">&ndash;</td>' +
+    '<td class="mitte" data-label="drehbar"><input type="checkbox" class="fDrehbar"></td>' +
+    '<td class="mitte" data-label="Schräge"><input type="checkbox" class="fSchraege"></td>' +
+    '<td class="mitte fProzent" data-label="% Platte">&ndash;</td>' +
+    '<td class="loeschzelle"><button type="button" class="loeschen" title="Zeile entfernen">&#10005;</button></td>';
+  tr.querySelector(".fName").value = teil.name;
+  tr.querySelector(".fLaenge").value = teil.laenge;
+  tr.querySelector(".fBreite").value = teil.breite;
+  tr.querySelector(".fAnzahl").value = teil.anzahl;
+  tr.querySelector(".fSatz").value = teil.satz || "";
+  tr.querySelector(".fLack").value =
+    teil.lack === undefined || teil.lack === null ? "" : String(teil.lack);
+  tr.querySelector(".fDrehbar").checked = teil.drehbar;
+  tr.querySelector(".fSchraege").checked = !!teil.schraege;
+  tr.querySelector(".loeschen").addEventListener("click", () => {
+    entferneDetailZeile(tr);
+    tr.remove();
+    nummeriere();
+    aktualisiereZeilen();
+    speichern();
+  });
+  tr.querySelector(".fSchraege").addEventListener("change", e => {
+    if (e.target.checked) macheDetailZeile(tr, {});
+    else entferneDetailZeile(tr);
+  });
+  if (teil.eigen) tr.dataset.eigen = teil.eigen;
+  // Wechsel der Vorlage hebt eine eigene Kantenwahl auf
+  tr.querySelector(".fKante").addEventListener("change", () => { delete tr.dataset.eigen; });
+  teileListe.appendChild(tr);
+  fuelleKantenAuswahl();
+  tr.querySelector(".fKante").value = teil.kante || "";
+  if (teil.schraege) macheDetailZeile(tr, teil);
+  nummeriere();
+  aktualisiereZeilen();
+}
+
+/* ---------- Schraege: eine abgeschnittene Ecke je Teil ---------- */
+const ECKEN = { lo: "links oben", ro: "rechts oben", ru: "rechts unten", lu: "links unten" };
+const ECKE_GEDREHT = { lo: "ro", ro: "ru", ru: "lu", lu: "lo" }; // 90 Grad im Uhrzeigersinn
+
+// Eckpunkte im Uhrzeigersinn, lokale Koordinaten (0/0 = links oben), doppelte Punkte entfernt
+function polygonPunkte(w, h, ecke, dx, dy) {
+  let p;
+  if (ecke === "lo")      p = [[dx, 0], [w, 0], [w, h], [0, h], [0, dy]];
+  else if (ecke === "ro") p = [[0, 0], [w - dx, 0], [w, dy], [w, h], [0, h]];
+  else if (ecke === "ru") p = [[0, 0], [w, 0], [w, h - dy], [w - dx, h], [0, h]];
+  else                    p = [[0, 0], [w, 0], [w, h], [dx, h], [0, h - dy]];
+  return p.filter((q, i) => {
+    const v = p[(i + p.length - 1) % p.length];
+    return Math.abs(q[0] - v[0]) > 0.001 || Math.abs(q[1] - v[1]) > 0.001;
+  });
+}
+
+// Eckpunkte eines platzierten Teils in Plattenkoordinaten (null bei reinem Rechteck)
+function platzierungsPolygon(t, x, y) {
+  if (!t.schraege) return null;
+  let ecke = t.ecke, dx = t.dx, dy = t.dy;
+  const schritte = (((t.rot || 0) / 90) % 4 + 4) % 4;
+  for (let i = 0; i < schritte; i++) {
+    ecke = ECKE_GEDREHT[ecke];
+    const m = dx; dx = dy; dy = m;
+  }
+  return polygonPunkte(t.w, t.h, ecke, dx, dy).map(q => [x + q[0], y + q[1]]);
+}
+
+function detailZeileVon(tr) {
+  const n = tr.nextElementSibling;
+  return n && n.classList.contains("detailzeile") ? n : null;
+}
+
+function macheDetailZeile(tr, teil) {
+  if (detailZeileVon(tr)) return;
+  const dr = document.createElement("tr");
+  dr.className = "detailzeile";
+  dr.innerHTML = '<td></td><td colspan="10"><div class="detail">' +
+    "<span>Schr&auml;ge in Ecke</span> <select class=\"fEcke\">" +
+    Object.keys(ECKEN).map(k => '<option value="' + k + '">' + ECKEN[k] + "</option>").join("") +
+    "</select> <span>Angabe:</span> <select class=\"fArt\">" +
+    '<option value="dxdy">dx und dy</option><option value="wdx">Winkel und dx</option><option value="wdy">Winkel und dy</option>' +
+    "</select> " +
+    '<label>dx (mm)<input type="number" class="fDx" min="0" step="any" title="Abschnitt entlang der L&auml;nge"></label>' +
+    '<label>dy (mm)<input type="number" class="fDy" min="0" step="any" title="Abschnitt entlang der Breite"></label>' +
+    '<label>Winkel (&deg;)<input type="number" class="fWinkel" min="0.1" max="89.9" step="any" title="Innenwinkel zwischen Schr&auml;ge und der Kante in L&auml;ngenrichtung"></label>' +
+    '<svg class="vorschau" viewBox="0 0 150 110"></svg>' +
+    '<span class="schraegInfo"></span>' +
+    "</div></td>";
+  dr.querySelector(".fEcke").value = teil.ecke || "ro";
+  dr.querySelector(".fArt").value = teil.art || "dxdy";
+  if (teil.dx) dr.querySelector(".fDx").value = teil.dx;
+  if (teil.dy) dr.querySelector(".fDy").value = teil.dy;
+  if (teil.winkel) dr.querySelector(".fWinkel").value = teil.winkel;
+  tr.after(dr);
+  dr.addEventListener("input", () => rechneSchraege(tr));
+  dr.addEventListener("change", () => rechneSchraege(tr));
+  rechneSchraege(tr);
+}
+
+function entferneDetailZeile(tr) {
+  const dr = detailZeileVon(tr);
+  if (dr) dr.remove();
+  aktualisiereZeilen();
+}
+
+// Fehlenden dritten Wert (dx, dy oder Winkel) berechnen + Mini-Vorschau zeichnen
+function rechneSchraege(tr) {
+  const dr = detailZeileVon(tr);
+  if (!dr) return;
+  const l = parseFloat(tr.querySelector(".fLaenge").value);
+  const b = parseFloat(tr.querySelector(".fBreite").value);
+  const art = dr.querySelector(".fArt").value;
+  const fDx = dr.querySelector(".fDx"), fDy = dr.querySelector(".fDy"), fW = dr.querySelector(".fWinkel");
+  fDx.disabled = art === "wdy";
+  fDy.disabled = art === "wdx";
+  fW.disabled = art === "dxdy";
+  let dx = parseFloat(fDx.value), dy = parseFloat(fDy.value), w = parseFloat(fW.value);
+  if (art === "dxdy" && dx > 0 && dy > 0) {
+    w = Math.atan2(dy, dx) * 180 / Math.PI;
+    fW.value = Math.round(w * 10) / 10;
+  } else if (art === "wdx" && w > 0 && w < 90 && dx > 0) {
+    dy = dx * Math.tan(w * Math.PI / 180);
+    fDy.value = Math.round(dy * 10) / 10;
+  } else if (art === "wdy" && w > 0 && w < 90 && dy > 0) {
+    dx = dy / Math.tan(w * Math.PI / 180);
+    fDx.value = Math.round(dx * 10) / 10;
+  }
+  const info = dr.querySelector(".schraegInfo");
+  const svg = dr.querySelector(".vorschau");
+  if (!(dx > 0 && dy > 0 && l > 0 && b > 0 && dx <= l + 0.001 && dy <= b + 0.001)) {
+    info.textContent = "Bitte zwei Werte angeben; dx/dy höchstens so groß wie Länge/Breite.";
+    svg.innerHTML = "";
+    aktualisiereZeilen();
+    return;
+  }
+  info.textContent = "Schräge Kante: " + fmtMm(Math.hypot(dx, dy)) + " mm lang.";
+  const idx = [...teileListe.querySelectorAll("tr.teilzeile")].indexOf(tr);
+  const sk = Math.min(130 / l, 90 / b);
+  const pw = l * sk, ph = b * sk, ox = (150 - pw) / 2, oy = (110 - ph) / 2;
+  const pts = polygonPunkte(pw, ph, dr.querySelector(".fEcke").value, dx * sk, dy * sk)
+    .map(q => (ox + q[0]).toFixed(1) + "," + (oy + q[1]).toFixed(1)).join(" ");
+  svg.innerHTML = '<rect x="' + ox + '" y="' + oy + '" width="' + pw + '" height="' + ph +
+    '" fill="none" stroke="var(--nutzRand)" stroke-dasharray="4 3"/>' +
+    '<polygon points="' + pts + '" fill="' + FARBEN[Math.max(idx, 0) % FARBEN.length] +
+    '" stroke="var(--teilRand)"/>';
+  aktualisiereZeilen();
+}
+
+// Liest die Schraege einer Zeile (null, wenn keine)
+function leseSchraege(tr) {
+  if (!tr.querySelector(".fSchraege").checked) return null;
+  const dr = detailZeileVon(tr);
+  if (!dr) return null;
+  return {
+    ecke: dr.querySelector(".fEcke").value,
+    art: dr.querySelector(".fArt").value,
+    dx: parseFloat(dr.querySelector(".fDx").value),
+    dy: parseFloat(dr.querySelector(".fDy").value),
+    winkel: parseFloat(dr.querySelector(".fWinkel").value)
+  };
+}
+
+// Zuschnittmass und Flaechenanteil je Zeile, live in der Stueckliste
+/* Gruppen. Im Code heisst die Gruppe weiterhin "satz" (Feld fSatz, gespeicherter
+   Schluessel satz, pl.saetze) - das bleibt so, damit gespeicherte Projekte weiter
+   passen. Nach aussen heisst es ueberall "Gruppe".
+
+   Die Anzahlen sind frei: ein U-Element braucht 1 x Boden und 2 x Seite. Wie viele
+   fertige Elemente das sind, rechnet die App aus dem groessten gemeinsamen Teiler
+   der Anzahlen aus - aus 3 und 6 werden 3 Elemente zu je 1 + 2 Teilen. */
+function ggT(a, b) { return b ? ggT(b, a % b) : a; }
+
+// Was steckt in einer Gruppe? -> { name, elemente, je: [{nr, name, jeElement, gesamt}] }
+function gruppenUebersicht(teile) {
+  const nachName = new Map();
+  for (const t of teile) {
+    if (!t.satz || !(t.anzahl > 0) || !(t.laenge > 0) || !(t.breite > 0)) continue;
+    if (!nachName.has(t.satz)) nachName.set(t.satz, []);
+    nachName.get(t.satz).push(t);
+  }
+  const liste = [];
+  for (const [name, mitglieder] of nachName) {
+    const elemente = mitglieder.map(t => t.anzahl).reduce(ggT);
+    liste.push({
+      name, elemente, echt: mitglieder.length >= 2,
+      je: mitglieder.map(t => ({ nr: t.nr, name: t.name,
+                                 jeElement: t.anzahl / elemente, gesamt: t.anzahl }))
+    });
+  }
+  return liste;
+}
+
+/* Gehen die Anzahlen glatt auf? Die kleinste Anzahl ist die natuerliche
+   Elementzahl - von jedem Teil braucht ein Element mindestens ein Stueck. Was
+   kein Vielfaches davon ist, geht nicht auf: aus 10 x Boden und 29 x Seite wird
+   sonst ein einziges Riesenelement. Zurueck kommt der naechste passende Wert. */
+function gruppenVorschlag(g) {
+  const E = Math.min(...g.je.map(e => e.gesamt));
+  if (!(E >= 1)) return null;
+  const aenderungen = g.je.filter(e => e.gesamt % E !== 0).map(e => {
+    const je = Math.round(e.gesamt / E) || 1;
+    return { nr: e.nr, name: e.name, ist: e.gesamt, soll: je * E, je };
+  });
+  if (!aenderungen.length) return null;
+  // Grob daneben: es bleibt ein Element mit absurd vielen Teilen uebrig
+  const grob = g.elemente < E && g.je.some(e => e.jeElement > 6);
+  return { elemente: E, aenderungen, grob };
+}
+
+function zeigeGruppen(teile) {
+  el("satzNamen").innerHTML = [...new Set(teile.map(t => t.satz).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "de")).map(n => '<option value="' + esc(n) + '">').join("");
+
+  const kasten = el("gruppenInfo");
+  const gruppen = gruppenUebersicht(teile);
+  if (!gruppen.length) { kasten.innerHTML = ""; return; }
+  kasten.innerHTML = gruppen.map(g => {
+    const teileText = g.je.map(e => e.jeElement + " &times; " + esc(e.name)).join(" + ");
+    if (!g.echt)
+      return '<p class="hinweis">Gruppe <b>' + esc(g.name) + "</b>: nur ein Teil &ndash; eine Gruppe " +
+             "braucht mindestens zwei verschiedene Teile, sonst wirkt sie nicht.</p>";
+    const v = gruppenVorschlag(g);
+    let s = '<p class="' + (v && v.grob ? "warnung" : "hinweis") + '">Gruppe <b>' + esc(g.name) +
+            "</b>: " + g.elemente + (g.elemente === 1 ? " Element" : " Elemente") + ", je " + teileText;
+    if (v) {
+      s += " &ndash; <b>die Anzahlen gehen nicht auf.</b> F&uuml;r " + v.elemente +
+           (v.elemente === 1 ? " Element" : " Elemente") + " m&uuml;sste " +
+           v.aenderungen.map(a => "Teil " + a.nr + " (" + esc(a.name) + ") <b>" + a.soll +
+             "</b> St&uuml;ck haben statt " + a.ist + " &ndash; das sind " + a.je +
+             " je Element").join(", und ") + ".";
+      if (v.grob)
+        s += " So bleibt ein einziges Element aus " + g.je.reduce((n, e) => n + e.gesamt, 0) +
+             " Teilen &uuml;brig &ndash; das muss komplett auf eine Platte.";
+    } else if (g.elemente === 1 && g.je.some(e => e.jeElement > 1))
+      s += " &ndash; das sind alle " + g.je.reduce((n, e) => n + e.gesamt, 0) +
+           " Teile in einem Element. Haben die Anzahlen einen gemeinsamen Teiler, werden daraus mehrere.";
+    return s + "</p>";
+  }).join("");
+}
+
+function aktualisiereZeilen() {
+  zeigeModusFelder();
+  const L = parseFloat(el("plattenLaenge").value), B = parseFloat(el("plattenBreite").value);
+  const flaeche = L > 0 && B > 0 ? L * B : 0;
+  const kantenAn = el("kantenAn").checked;
+  const lackAn = el("lackAn").checked;
+  const vorlagen = leseVorlagen();
+  const teile = leseTeile();
+  document.body.classList.toggle("mitKanten", kantenAn);
+  document.body.classList.toggle("mitLack", lackAn);
+  el("kantenBereich").style.display = kantenAn ? "" : "none";
+  el("lackBereich").style.display = lackAn ? "" : "none";
+  teilZeilen().forEach((tr, i) => {
+    const t = teile[i];
+    const auto = passenderVorlagenName(t.name, vorlagen);
+    const sel = tr.querySelector(".fKante");
+    if (sel.options.length)
+      sel.options[0].textContent = "automatisch: " + (auto || "ohne Kante");
+    // Felder zeigen, was tatsaechlich gilt (Vorlage oder eigene Wahl)
+    baueKantenFelder(tr, t.kanten);
+    tr.classList.toggle("eigeneKanten", !!tr.dataset.eigen);
+
+    const gut = t.laenge > 0 && t.breite > 0;
+    const meter = t.anzahl > 0 ? t.anzahl * (t.kantenLaenge + t.kantenZugabe) / 1000 : 0;
+    const zelle = tr.querySelector(".fUmleimer");
+    zelle.textContent =
+      gut && meter > 0 ? meter.toLocaleString("de-DE", { maximumFractionDigits: 2 }) + " m" : "–";
+    zelle.title = gut && t.kantenJe.length
+      ? "Je Stück: " + t.kantenJe.map(([k, l]) => k + " " + fmtMm(l)).join(", ") +
+        " = " + fmtMm(t.kantenLaenge) + " mm, mit Zugabe " + fmtMm(t.kantenLaenge + t.kantenZugabe) + " mm"
+      : "";
+    tr.querySelector(".fProzent").textContent =
+      flaeche && gut
+        ? (100 * t.flaeche / flaeche).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " %"
+        : "–";
+
+    const lf = lackFlaechen([t]);
+    const lsumme = lf.flaeche + lf.kanten;
+    const lzelle = tr.querySelector(".fLackM2");
+    lzelle.textContent = gut && lsumme > 0 ? qm(lsumme) : "–";
+    lzelle.title = gut && lsumme > 0
+      ? "Für alle " + t.anzahl + " Stück zusammen: Fläche " + qm(lf.flaeche) +
+        (lf.kanten > 0 ? " + Kanten " + qm(lf.kanten) : ", ohne Kanten")
+      : "";
+  });
+  zeigeGruppen(teile);
+  zeigeKantenSumme(teile);
+  zeigeLackSumme(teile);
+  // Die Zeile im Ergebnis haengt nicht am Verlegen - sofort mitziehen
+  el("lackHinweis").innerHTML = lackText();
+}
+
+// Gesamtlaenge je Kantenstaerke - danach wird bestellt
+function zeigeKantenSumme(teile) {
+  const kasten = el("kantenSumme");
+  if (!el("kantenAn").checked) { kasten.innerHTML = ""; return; }
+  const bedarf = umleimerBedarf(teile.filter(t => t.anzahl > 0 && t.laenge > 0 && t.breite > 0));
+  // Jede verfuegbare Staerke bekommt ihren festen Platz, auch bei 0 m
+  const staerken = [...new Set([...verfuegbareStaerken, ...bedarf.keys()])].sort((a, b) => b - a);
+  kasten.innerHTML = staerken.map(staerke => {
+    const e = bedarf.get(staerke);
+    return kennzahl(e ? meter(e.mitZugabe) : "–",
+      fmtMm(staerke) + " mm Kante" + (e ? " &ndash; netto " + meter(e.netto) : ""));
+  }).join("");
+
+}
+
+function teilZeilen() { return [...teileListe.querySelectorAll("tr.teilzeile")]; }
+
+function nummeriere() {
+  teilZeilen().forEach((tr, i) => {
+    tr.querySelector(".nr").innerHTML =
+      '<span class="farbchip" style="background:' + FARBEN[i % FARBEN.length] + '"></span> ' + (i + 1);
+  });
+}
+
+// Die Masse bleiben so, wie sie eingetragen sind - die Bekantung aendert nur
+// den Materialbedarf, nicht das Teil (die Kantenmaschine buendigt ohnehin).
+function leseTeile() {
+  const kantenAn = el("kantenAn").checked;
+  const vorlagen = leseVorlagen();
+  const zugabe = parseFloat(el("kantenZugabe").value) || 0;
+  return teilZeilen().map((tr, i) => {
+    const s = leseSchraege(tr);
+    const name = tr.querySelector(".fName").value.trim() || ("Teil " + (i + 1));
+    const laenge = parseFloat(tr.querySelector(".fLaenge").value);
+    const breite = parseFloat(tr.querySelector(".fBreite").value);
+    const ecke = s ? s.ecke : null;
+    const dx = s ? s.dx : 0, dy = s ? s.dy : 0;
+    const lackWahl = tr.querySelector(".fLack").value;
+    const g = kantenAn ? vorlageFuerZeile(tr, name, vorlagen) : null;
+    const kl = kantenLaengen(g ? g.kanten : null, laenge, breite, !!s, ecke, dx, dy);
+    return {
+      nr: i + 1, name, laenge, breite,
+      kante: kl.anzahl ? g.name : null,
+      kanten: g ? g.kanten : null,
+      kantenJe: kl.je,
+      kantenProStaerke: kl.proStaerke.map(e => ({ ...e, zugabe: e.anzahl * zugabe })),
+      kantenLaenge: kl.gerade + kl.schraeg,
+      kantenSchraeg: kl.schraeg,
+      kantenZugabe: kl.anzahl * zugabe,
+      anzahl: parseInt(tr.querySelector(".fAnzahl").value, 10),
+      satz: tr.querySelector(".fSatz").value.trim(),
+      // leer = Vorgabe aus dem Lackbedarf, sonst 0 / 1 / 2 Seiten - mit "k" auch die Kanten
+      lackSeiten: lackWahl === "" ? null : parseFloat(lackWahl),
+      lackKanten: lackWahl === "" ? null : lackWahl.endsWith("k"),
+      drehbar: tr.querySelector(".fDrehbar").checked,
+      farbe: FARBEN[i % FARBEN.length],
+      schraege: !!s, ecke, dx, dy,
+      flaeche: laenge * breite - (s && dx > 0 && dy > 0 ? dx * dy / 2 : 0)
+    };
+  });
+}
+
+/* ---------- Lackbedarf ----------
+   Bewusst grob: gefragt ist eine Zahl - wie viele Behaeltnisse Decklack.
+   Grundierung bleibt aussen vor (immer dieselbe, wird nicht angemischt, Menge egal).
+   Beim Farblack ist jede angemischte Menge projektgebunden: Reste werden schlecht
+   und der Farbton laesst sich spaeter nicht sicher wiederholen - darum wird immer
+   auf ganze Behaeltnisse AUFGERUNDET.
+   Kanten (seit 05.12.2026): Kantenflaeche = Umfang x Dicke. An der schmalen Kante
+   geht beim Spritzen viel mehr daneben als auf der Flaeche - geschaetzt bleiben auf
+   der Flaeche 60 %, an der Kante 20 % haften. Ein mm^2
+   Kante kostet dann 60 / 20 = 3-mal so viel Lack wie ein mm^2 Flaeche. Gerechnet
+   wird darum in "Flaechen-mm^2" (Seiten + Kanten x Faktor), beim Erfahrungswert
+   genauso. Den Verlust an sich enthaelt der Erfahrungswert schon; es zaehlt nur das
+   Verhaeltnis der beiden Prozentwerte. */
+
+// Umfang eines Teils in mm; bei einer Schraege ersetzt die Schraegkante dx + dy
+function teilUmfang(t) {
+  let u = 2 * (t.laenge + t.breite);
+  if (t.schraege && t.dx > 0 && t.dy > 0) u += Math.hypot(t.dx, t.dy) - t.dx - t.dy;
+  return u;
+}
+
+// Wie viel mal so viel Lack braucht ein mm^2 Kante wie ein mm^2 Flaeche?
+function kantenFaktor() {
+  const flaeche = parseFloat(el("haftFlaeche").value);
+  const kante = parseFloat(el("haftKante").value);
+  return flaeche > 0 && kante > 0 ? flaeche / kante : 1;
+}
+
+/* Zu lackierende Seiten- und Kantenflaeche in mm^2. Seiten und Kanten je Teil: die
+   eigene Wahl in der Stueckliste, sonst die Vorgabe des Projekts. Ein Teil ohne
+   Lack hat auch keine lackierten Kanten. */
+function lackFlaechen(teile) {
+  const seitenVorgabe = parseFloat(el("lackSeiten").value) || 0;
+  const kantenVorgabe = !!el("lackKanten").checked;
+  const dicke = parseFloat(el("lackDicke").value) || 0;
+  let flaeche = 0, kanten = 0, kantenTeile = 0;
+  for (const t of teile) {
+    if (!(t.anzahl > 0 && t.laenge > 0 && t.breite > 0)) continue;
+    const eigen = t.lackSeiten !== null && t.lackSeiten !== undefined;
+    const seiten = eigen ? t.lackSeiten : seitenVorgabe;
+    if (!seiten) continue;
+    flaeche += t.anzahl * t.flaeche * seiten;
+    if (eigen ? t.lackKanten : kantenVorgabe) {
+      kanten += t.anzahl * teilUmfang(t) * dicke;
+      kantenTeile++;
+    }
+  }
+  return { flaeche, kanten, kantenTeile };
+}
+
+// Wie viel Flaeche (Flaechen-mm^2) schafft ein Behaeltnis? Aus dem eingetragenen Erfahrungswert.
+function referenzFlaeche() {
+  const anzahl = parseFloat(el("refAnzahl").value) || 0;
+  const l = parseFloat(el("refLaenge").value) || 0;
+  const b = parseFloat(el("refBreite").value) || 0;
+  const seiten = parseFloat(el("refSeiten").value) || 0;
+  const flaeche = anzahl * l * b * seiten;
+  if (!(flaeche > 0)) return null;
+  const dicke = el("refKanten").checked ? parseFloat(el("refDicke").value) || 0 : 0;
+  return flaeche + anzahl * 2 * (l + b) * dicke * kantenFaktor();
+}
+
+function lackBedarf(teile) {
+  const { flaeche, kanten, kantenTeile } = lackFlaechen(teile);
+  const faktor = kantenFaktor();
+  const jeBehaeltnis = referenzFlaeche();
+  const bedarf = flaeche + kanten * faktor;
+  const b = { flaeche, kanten, kantenTeile, faktor, jeBehaeltnis, roh: 0, kantenAnteil: 0, behaelter: 0 };
+  if (!jeBehaeltnis || !(bedarf > 0)) return b;
+  b.roh = bedarf / jeBehaeltnis;
+  b.kantenAnteil = kanten * faktor / bedarf;
+  b.behaelter = Math.ceil(b.roh - 0.001);
+  return b;
+}
+
+function qm(mm2) {
+  return (mm2 / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 2 }) + " m²";
+}
+
+function zahlText(x) {
+  return x.toLocaleString("de-DE", { maximumFractionDigits: 2 });
+}
+
+// Was die beiden Prozentwerte bedeuten - eine Zeile unter den Feldern
+function zeigeKantenFaktor() {
+  const f = parseFloat(el("haftFlaeche").value), k = parseFloat(el("haftKante").value);
+  el("kantenFaktorText").innerHTML = !(f > 0 && k > 0)
+    ? "Bitte beide Werte eintragen &ndash; bis dahin zählt die Kante wie Fläche."
+    : Math.abs(f - k) < 1e-9
+      ? "Gleich viel &ndash; die Kante zählt wie Fläche."
+      : "Heißt: 1 m² Kante braucht so viel Lack wie <b>" + zahlText(f / k) + " m²</b> Fläche.";
+}
+
+function zeigeLackSumme(teile) {
+  const kasten = el("lackSumme");
+  if (!el("lackAn").checked) { kasten.innerHTML = ""; return; }
+  zeigeKantenFaktor();
+  const b = lackBedarf(teile);
+  if (!b.jeBehaeltnis) {
+    kasten.innerHTML = '<p class="hinweis">Für den Erfahrungswert fehlen noch Anzahl oder Maße.</p>';
+    return;
+  }
+  if (!(b.flaeche > 0)) {
+    kasten.innerHTML = '<p class="hinweis">Noch kein Teil, das lackiert wird &ndash; Maße und Anzahl ' +
+      "eintragen.</p>";
+    return;
+  }
+  // Kanten angehakt, aber keine Dicke - dann rechnen sie mit null, das soll auffallen
+  const ohneDicke = [];
+  if (el("refKanten").checked && !(parseFloat(el("refDicke").value) > 0)) ohneDicke.push("beim Erfahrungswert");
+  if (b.kantenTeile > 0 && !(parseFloat(el("lackDicke").value) > 0)) ohneDicke.push("bei den Teilen");
+  const rest = b.behaelter - b.roh;
+  kasten.innerHTML = '<div class="zusammenfassung">' +
+    kennzahl(b.behaelter, b.behaelter === 1 ? "Behältnis Decklack" : "Behältnisse Decklack") +
+    kennzahl(qm(b.flaeche), "Fläche", "grau") +
+    (b.kanten > 0 ? kennzahl(qm(b.kanten), "Kanten", "grau") : "") +
+    kennzahl(qm(b.jeBehaeltnis), "schafft ein Behältnis, nur Fläche gerechnet", "grau") +
+    "</div>" +
+    '<p class="hinweis">' +
+    (rest < 0.02
+      ? "Das geht genau auf."
+      : "Rechnerisch <b>" + zahlText(b.roh) + "</b> &ndash; aufgerundet auf <b>" + b.behaelter + "</b>. " +
+        (rest > 0.15
+          ? "Vom letzten bleiben rund " + Math.round(rest * 100) + " % übrig."
+          : "Das letzte wird fast leer.")) +
+    (b.kanten > 0 ? " Rund <b>" + Math.round(b.kantenAnteil * 100) + " %</b> vom Lack gehen in die Kanten." : "") +
+    (ohneDicke.length ? " <b>Für die Kanten fehlt die Dicke " + ohneDicke.join(" und ") + ".</b>" : "") +
+    '<span class="erklaerung"> Angemischter Decklack muss im Projekt aufgebraucht werden, deshalb ' +
+    "wird nie abgerundet.</span></p>";
+}
+
+// Zeile "Lackbedarf" ueber den Plattenplaenen
+function lackText() {
+  if (!el("lackAn").checked) return "";
+  const b = lackBedarf(leseTeile());
+  if (!b.behaelter) return "";
+  return "<b>Lackbedarf</b> &ndash; <b>" + b.behaelter +
+    (b.behaelter === 1 ? " Behältnis" : " Behältnisse") + " Decklack</b> für " + qm(b.flaeche) + " Fläche" +
+    (b.kanten > 0 ? " + " + qm(b.kanten) + " Kanten (rund " + Math.round(b.kantenAnteil * 100) + " % vom Lack)" : "") +
+    " &nbsp;&middot;&nbsp; ein Behältnis schafft " + qm(b.jeBehaeltnis) + " Fläche";
+}
+
+/* ---------- Speichern / Laden ---------- */
+const SPEICHER = "zuschnitt-optimierer";
+const BEISPIEL = [
+  { name: "Seite",        laenge: 720,  breite: 600, anzahl: 2, drehbar: true },
+  { name: "Boden/Deckel", laenge: 1164, breite: 580, anzahl: 2, drehbar: true },
+  { name: "Einlegeboden", laenge: 1160, breite: 560, anzahl: 2, drehbar: true },
+  { name: "Front",        laenge: 596,  breite: 713, anzahl: 2, drehbar: false }
+];
+let aktivesProjekt = "Mein Projekt";
+
+// try/catch ueberall: beim Oeffnen als lokale Datei ist localStorage
+// je nach Browser gesperrt - die App soll dann trotzdem laufen
+function alleProjekte() {
+  let roh = null;
+  try { roh = JSON.parse(localStorage.getItem(SPEICHER)); } catch (e) {}
+  if (!roh) return { aktiv: aktivesProjekt, projekte: {} };
+  if (roh.projekte) return roh;
+  return { aktiv: "Mein Projekt", projekte: { "Mein Projekt": roh } }; // altes Format
+}
+
+function eigeneDaten() {
+  return {
+    plattenLaenge: el("plattenLaenge").value,
+    plattenBreite: el("plattenBreite").value,
+    randAbstand: el("randAbstand").value,
+    teileAbstand: el("teileAbstand").value,
+    nullpunkt: el("nullpunkt").value,
+    bezugsecke: el("bezugsecke").value,
+    schnittart: el("schnittart").value,
+    fraeser: el("fraeser").value,
+    abstandRegel: el("abstandRegel").value,
+    luftZugabe: el("luftZugabe").value,
+    stegBreite: el("stegBreite").value,
+    reihenfolge: el("reihenfolge").value,
+    splitterMeiden: el("splitterMeiden").checked,
+    raeumschnitte: el("raeumschnitte").checked,
+    abstandGemerkt: { ...abstandGemerkt },
+    kantenAn: el("kantenAn").checked,
+    kantenZugabe: el("kantenZugabe").value,
+    staerken: [...verfuegbareStaerken],
+    vorlagen: leseVorlagen(),
+    lackAn: el("lackAn").checked,
+    lackSeiten: el("lackSeiten").value,
+    lackKanten: el("lackKanten").checked,
+    lackDicke: el("lackDicke").value,
+    haftFlaeche: el("haftFlaeche").value,
+    haftKante: el("haftKante").value,
+    referenz: {
+      anzahl: el("refAnzahl").value,
+      laenge: el("refLaenge").value, breite: el("refBreite").value,
+      dicke: el("refDicke").value,
+      seiten: el("refSeiten").value,
+      kanten: el("refKanten").checked
+    },
+    teile: teilZeilen().map(tr => {
+      const dr = detailZeileVon(tr);
+      return {
+        name: tr.querySelector(".fName").value,
+        kante: tr.querySelector(".fKante").value,
+        eigen: tr.dataset.eigen || "",
+        laenge: tr.querySelector(".fLaenge").value,
+        breite: tr.querySelector(".fBreite").value,
+        anzahl: tr.querySelector(".fAnzahl").value,
+        satz: tr.querySelector(".fSatz").value,
+        lack: tr.querySelector(".fLack").value,
+        drehbar: tr.querySelector(".fDrehbar").checked,
+        schraege: tr.querySelector(".fSchraege").checked,
+        ecke: dr ? dr.querySelector(".fEcke").value : null,
+        art: dr ? dr.querySelector(".fArt").value : null,
+        dx: dr ? dr.querySelector(".fDx").value : "",
+        dy: dr ? dr.querySelector(".fDy").value : "",
+        winkel: dr ? dr.querySelector(".fWinkel").value : ""
+      };
+    })
+  };
+}
+
+function speichern() {
+  const alles = alleProjekte();
+  alles.aktiv = aktivesProjekt;
+  alles.projekte[aktivesProjekt] = eigeneDaten();
+  try { localStorage.setItem(SPEICHER, JSON.stringify(alles)); } catch (e) {}
+  fuelleProjektAuswahl();
+}
+
+// daten = gespeichertes Projekt, null = Beispieldaten, {teile:[]} = leeres Projekt
+function setzeDaten(daten) {
+  teileListe.innerHTML = "";
+  vorlagenListe.innerHTML = "";
+  el("lackAn").checked = !!(daten && daten.lackAn);
+  verfuegbareStaerken = daten && daten.staerken && daten.staerken.length
+    ? [...daten.staerken].sort((a, b) => b - a) : [...STANDARD_STAERKEN];
+  zeigeStaerken();
+  vorlagenAusSpeicher(daten && daten.vorlagen).forEach(vl => neueVorlage(vl));
+  el("kantenAn").checked = !!(daten && daten.kantenAn);
+  if (daten) {
+    if (daten.plattenLaenge) el("plattenLaenge").value = daten.plattenLaenge;
+    if (daten.plattenBreite) el("plattenBreite").value = daten.plattenBreite;
+    if (daten.randAbstand !== undefined && daten.randAbstand !== "") el("randAbstand").value = daten.randAbstand;
+    if (daten.teileAbstand !== undefined && daten.teileAbstand !== "") el("teileAbstand").value = daten.teileAbstand;
+    if (daten.nullpunkt) el("nullpunkt").value = daten.nullpunkt;
+    el("bezugsecke").value = daten.bezugsecke || daten.nullpunkt || "lu";
+    el("schnittart").value = daten.schnittart || "frei";
+    if (daten.fraeser !== undefined && daten.fraeser !== "") el("fraeser").value = daten.fraeser;
+    // Alte Projekte haben noch keine Regel - dann bleibt der eingetragene Abstand unangetastet.
+    // "getrennt"/"geteilt" sind Zwischenstaende einer frueheren Fassung
+    const regel = daten.abstandRegel;
+    el("abstandRegel").value =
+      regel === "getrennt" || regel === "geteilt" ? "nichts" : (regel || "frei");
+    if (daten.luftZugabe !== undefined && daten.luftZugabe !== "") el("luftZugabe").value = daten.luftZugabe;
+    if (daten.stegBreite !== undefined && daten.stegBreite !== "") el("stegBreite").value = daten.stegBreite;
+    el("reihenfolge").value = daten.reihenfolge || "gross";
+    // Alte Projekte kennen die beiden Schalter noch nicht - dann bleiben sie an
+    el("splitterMeiden").checked = daten.splitterMeiden !== false;
+    el("raeumschnitte").checked = daten.raeumschnitte !== false;
+    abstandGemerkt = { frei: "", saege: "", ...(daten.abstandGemerkt || {}) };
+    if (daten.kantenZugabe !== undefined && daten.kantenZugabe !== "")
+      el("kantenZugabe").value = daten.kantenZugabe;
+    if (daten.lackSeiten) el("lackSeiten").value = daten.lackSeiten;
+    // Projekte von vor dem 05.12.2026 kennen die Kanten noch nicht - dann gilt, was im Feld steht
+    if (daten.lackKanten !== undefined) el("lackKanten").checked = !!daten.lackKanten;
+    if (daten.lackDicke !== undefined && daten.lackDicke !== "") el("lackDicke").value = daten.lackDicke;
+    if (daten.haftFlaeche !== undefined && daten.haftFlaeche !== "") el("haftFlaeche").value = daten.haftFlaeche;
+    if (daten.haftKante !== undefined && daten.haftKante !== "") el("haftKante").value = daten.haftKante;
+    const r = daten.referenz;
+    if (r) {
+      if (r.anzahl !== undefined && r.anzahl !== "") el("refAnzahl").value = r.anzahl;
+      if (r.laenge !== undefined && r.laenge !== "") el("refLaenge").value = r.laenge;
+      if (r.breite !== undefined && r.breite !== "") el("refBreite").value = r.breite;
+      if (r.dicke !== undefined && r.dicke !== "") el("refDicke").value = r.dicke;
+      if (r.seiten) el("refSeiten").value = r.seiten;
+      if (r.kanten !== undefined) el("refKanten").checked = !!r.kanten;
+    }
+  }
+  letzteSchnittart = el("schnittart").value;
+  if (daten && daten.teile && daten.teile.length) daten.teile.forEach(neueZeile);
+  else if (daten) neueZeile();
+  else BEISPIEL.forEach(neueZeile);
+  fuelleKantenAuswahl();
+  aktualisiereZeilen();
+}
+
+function laden() {
+  const alles = alleProjekte();
+  const namen = Object.keys(alles.projekte);
+  aktivesProjekt = alles.projekte[alles.aktiv] ? alles.aktiv : (namen[0] || "Mein Projekt");
+  setzeDaten(alles.projekte[aktivesProjekt] || null);
+  fuelleProjektAuswahl();
+}
+
+function fuelleProjektAuswahl() {
+  const namen = Object.keys(alleProjekte().projekte);
+  if (!namen.includes(aktivesProjekt)) namen.push(aktivesProjekt);
+  namen.sort((a, b) => a.localeCompare(b, "de"));
+  const sel = el("projektAuswahl");
+  sel.innerHTML = namen.map(n => '<option value="' + esc(n) + '">' + esc(n) + "</option>").join("");
+  sel.value = aktivesProjekt;
+}
+
+function projektWechseln(name) {
+  speichern();
+  const alles = alleProjekte();
+  aktivesProjekt = name;
+  setzeDaten(alles.projekte[name] || { teile: [] });
+  fuelleProjektAuswahl();
+  optimiereWennMoeglich();
+}
+
+function freierProjektName(wunsch) {
+  const belegt = alleProjekte().projekte;
+  if (!belegt[wunsch]) return wunsch;
+  for (let i = 2; ; i++) if (!belegt[wunsch + " (" + i + ")"]) return wunsch + " (" + i + ")";
+}
+
+/* ---------- Eine Datei an den Nutzer geben ----------
+   Liegt die App als Datei auf dem Rechner, genuegt ein Blob-Link. Laeuft sie
+   als veroeffentlichte Seite, tut so ein Link nichts: dort muss das Speichern
+   ueber die Download-Faehigkeit des Betrachters gehen, bei der der Nutzer den
+   Dateinamen bestaetigt. Die laesst nur bestimmte Endungen durch - .json ja,
+   .dxf nein. Darum wird DXF dort in ein ZIP gelegt, mit genau dieser einen
+   Datei darin; lokal bleibt es die blanke .dxf. */
+let downloadWeg;
+function downloadFaehigkeit() {
+  if (downloadWeg === undefined)
+    downloadWeg = typeof window !== "undefined" && window.claude &&
+                  typeof window.claude.use === "function"
+      ? Promise.resolve(window.claude.use("downloads")).catch(() => null)
+      : Promise.resolve(null);
+  return downloadWeg;
+}
+
+function blobLink(name, daten, typ) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(daten instanceof Blob ? daten : new Blob([daten], { type: typ }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+const CRC_TAB = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(b) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < b.length; i++) c = CRC_TAB[(c ^ b[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* ZIP mit genau einer unkomprimiert abgelegten Datei (Methode 0). */
+function zipMitDatei(name, text) {
+  const enc = new TextEncoder();
+  const inhalt = enc.encode(text), nam = enc.encode(name);
+  const crc = crc32(inhalt), gr = inhalt.length, nl = nam.length;
+  const buf = new Uint8Array(30 + nl + gr + 46 + nl + 22);
+  const sicht = new DataView(buf.buffer);
+  let o = 0;
+  const u16 = v => { sicht.setUint16(o, v, true); o += 2; };
+  const u32 = v => { sicht.setUint32(o, v, true); o += 4; };
+  // Lokaler Kopf, dann der Inhalt
+  u32(0x04034b50); u16(20); u16(0); u16(0); u16(0); u16(0x21);
+  u32(crc); u32(gr); u32(gr); u16(nl); u16(0);
+  buf.set(nam, o); o += nl;
+  buf.set(inhalt, o); o += gr;
+  // Zentrales Verzeichnis
+  const zentralAb = o;
+  u32(0x02014b50); u16(20); u16(20); u16(0); u16(0); u16(0); u16(0x21);
+  u32(crc); u32(gr); u32(gr); u16(nl); u16(0); u16(0); u16(0); u16(0);
+  u32(0); u32(0);
+  buf.set(nam, o); o += nl;
+  // Ende des Verzeichnisses
+  u32(0x06054b50); u16(0); u16(0); u16(1); u16(1);
+  u32(o - zentralAb - nl); u32(zentralAb); u16(0);
+  return buf;
+}
+
+/* name/inhalt = die Datei, wie sie lokal heissen soll.
+   packen = auf der veroeffentlichten Seite stattdessen als ZIP ausliefern. */
+async function dateiGeben(name, inhalt, typ, packen) {
+  const d = await downloadFaehigkeit();
+  if (!d) { blobLink(name, inhalt, typ); return; }
+  try {
+    await d.save(packen
+      ? { filename: name.replace(/\.[^.]+$/, "") + ".zip",
+          data: new Blob([zipMitDatei(name, inhalt)], { type: "application/zip" }) }
+      : { filename: name, data: inhalt });
+  } catch (e) {
+    const code = (e && e.code) || "unbekannt";
+    if (code === "declined") return;                 // der Nutzer wollte nicht
+    await hinweis("Speichern nicht möglich (" + code + ").");
+  }
+}
+
+/* ---------- Als Datei sichern und laden ---------- */
+function exportiereProjekt() {
+  speichern();
+  const inhalt = JSON.stringify({ art: "zuschnitt-optimierer", name: aktivesProjekt,
+                                  daten: eigeneDaten() }, null, 1);
+  dateiGeben("zuschnitt-" + aktivesProjekt.replace(/[^\wäöüÄÖÜß -]/g, "") + ".json",
+             inhalt, "application/json", false);
+}
+
+function importiereProjekt(datei) {
+  const leser = new FileReader();
+  leser.onload = () => {
+    let roh = null;
+    try { roh = JSON.parse(leser.result); } catch (e) {}
+    const daten = roh && (roh.daten || (roh.teile ? roh : null));
+    if (!daten || !daten.teile) {
+      hinweis("Diese Datei enthält keine Stückliste des Zuschnittoptimierers.");
+      return;
+    }
+    speichern();
+    const alles = alleProjekte();
+    aktivesProjekt = freierProjektName(roh.name || datei.name.replace(/\.json$/i, "") || "Geladen");
+    alles.projekte[aktivesProjekt] = daten;
+    alles.aktiv = aktivesProjekt;
+    try { localStorage.setItem(SPEICHER, JSON.stringify(alles)); } catch (e) {}
+    setzeDaten(daten);
+    fuelleProjektAuswahl();
+    optimiereWennMoeglich();
+  };
+  leser.readAsText(datei);
+}
+
+function el(id) { return document.getElementById(id); }
+
+/* ---------- Eigene Rueckfragen statt alert/confirm/prompt ----------
+   Als veroeffentlichte Seite laeuft die App in einem abgeschotteten Rahmen, und
+   dort verschluckt der Browser alert, confirm und prompt kommentarlos - "Neu",
+   "Umbenennen", "Löschen" und "Liste leeren" taeten nichts. Ein eigenes <dialog>
+   geht ueberall, lokal genauso. Escape oder Abbrechen = nein bzw. null. */
+function dialogZeigen(text, art, vorgabe) {
+  return new Promise(fertig => {
+    const d = el("dialog"), feld = el("dialogEingabe");
+    el("dialogText").textContent = text;
+    feld.hidden = art !== "eingabe";
+    feld.value = vorgabe || "";
+    el("dialogAbbrechen").hidden = art === "hinweis";
+    d.returnValue = "";
+    d.addEventListener("close", () => {
+      const ok = d.returnValue === "ok";
+      fertig(art === "eingabe" ? (ok ? feld.value : null) : ok);
+    }, { once: true });
+    d.showModal();
+    if (art === "eingabe") { feld.focus(); feld.select(); } else el("dialogOk").focus();
+  });
+}
+function frage(text) { return dialogZeigen(text, "frage"); }
+function eingabe(text, vorgabe) { return dialogZeigen(text, "eingabe", vorgabe); }
+function hinweis(text) { return dialogZeigen(text, "hinweis"); }
+
+/* Drucken: lokal ganz normal. Im Rahmen der veroeffentlichten Seite wird auch
+   window.print() verschluckt - dort gibt es die Druckansicht als HTML-Datei, die
+   man oeffnet und mit Strg+P druckt. Ohne Skripte (sie soll nichts nachrechnen),
+   immer hell, Eingabekarten und Knoepfe schon am Bildschirm ausgeblendet. */
+async function drucken() {
+  let imRahmen;
+  try { imRahmen = window.self !== window.top; } catch (e) { imRahmen = true; }
+  if (!imRahmen) { window.print(); return; }
+  if (el("ergebnisKarte").style.display === "none") {
+    await hinweis("Erst optimieren – dann gibt es etwas zu drucken.");
+    return;
+  }
+  const kopie = document.documentElement.cloneNode(true);
+  kopie.querySelectorAll("script, dialog").forEach(k => k.remove());
+  kopie.dataset.thema = "hell";
+  const stil = document.createElement("style");
+  stil.textContent = "header, .karte.eingabe, .aktionen, #meldungen, footer, button " +
+                     "{ display: none !important; }";
+  kopie.querySelector("head").appendChild(stil);
+  await dateiGeben("zuschnitt-druckansicht.html", "<!DOCTYPE html>\n" + kopie.outerHTML,
+                   "text/html", false);
+}
+
+/* ---------- MaxRects-Packen ----------
+   Trick fuer Abstaende: jedes Teil wird rechnerisch um den Teileabstand
+   vergroessert und die Nutzflaeche entsprechend erweitert. Dadurch ergibt
+   sich zwischen Teilen genau der Teileabstand, zum Rand genau der Randabstand. */
+
+function passtRein(fr, w, h) { return w <= fr.w + 1e-9 && h <= fr.h + 1e-9; }
+
+function findeBestePosition(freie, w, h, drehbar, bewertung) {
+  let beste = null;
+  for (const fr of freie) {
+    const kandidaten = [[w, h, false]];
+    if (drehbar && Math.abs(w - h) > 1e-9) kandidaten.push([h, w, true]);
+    for (const [kw, kh, gedreht] of kandidaten) {
+      if (!passtRein(fr, kw, kh)) continue;
+      const s = bewertung(fr, kw, kh);
+      if (!beste || s[0] < beste.s[0] - 1e-9 ||
+          (Math.abs(s[0] - beste.s[0]) < 1e-9 && s[1] < beste.s[1] - 1e-9)) {
+        beste = { x: fr.x, y: fr.y, w: kw, h: kh, gedreht, s };
+      }
+    }
+  }
+  return beste;
+}
+
+// Bewertungen: kleinere Werte = besser
+function bssf(fr, w, h) { // Best Short Side Fit
+  const dw = fr.w - w, dh = fr.h - h;
+  return [Math.min(dw, dh), Math.max(dw, dh)];
+}
+function baf(fr, w, h) { // Best Area Fit
+  const dw = fr.w - w, dh = fr.h - h;
+  return [fr.w * fr.h - w * h, Math.min(dw, dh)];
+}
+
+function belege(freie, r) {
+  const neu = [];
+  for (const fr of freie) {
+    if (r.x >= fr.x + fr.w - 1e-9 || r.x + r.w <= fr.x + 1e-9 ||
+        r.y >= fr.y + fr.h - 1e-9 || r.y + r.h <= fr.y + 1e-9) {
+      neu.push(fr); // keine Ueberschneidung
+      continue;
+    }
+    if (r.x > fr.x)                 neu.push({ x: fr.x, y: fr.y, w: r.x - fr.x, h: fr.h });
+    if (r.x + r.w < fr.x + fr.w)    neu.push({ x: r.x + r.w, y: fr.y, w: fr.x + fr.w - r.x - r.w, h: fr.h });
+    if (r.y > fr.y)                 neu.push({ x: fr.x, y: fr.y, w: fr.w, h: r.y - fr.y });
+    if (r.y + r.h < fr.y + fr.h)    neu.push({ x: fr.x, y: r.y + r.h, w: fr.w, h: fr.y + fr.h - r.y - r.h });
+  }
+  // enthaltene Rechtecke entfernen
+  return neu.filter((a, i) => !neu.some((b, j) =>
+    j !== i && (j < i || !(b.x === a.x && b.y === a.y && b.w === a.w && b.h === a.h)) &&
+    a.x >= b.x - 1e-9 && a.y >= b.y - 1e-9 &&
+    a.x + a.w <= b.x + b.w + 1e-9 && a.y + a.h <= b.y + b.h + 1e-9
+  ));
+}
+
+function setzeTeil(pl, st, pos, abstand) {
+  pl.freie = belege(pl.freie, { x: pos.x, y: pos.y, w: pos.w, h: pos.h });
+  pl.teile.push({
+    nr: st.nr, name: st.name, farbe: st.farbe,
+    x: pos.x, y: pos.y,
+    w: pos.w - abstand, h: pos.h - abstand,
+    gedreht: pos.gedreht,
+    laenge: st.laenge, breite: st.breite,
+    schraege: st.schraege, ecke: st.ecke, dx: st.dx, dy: st.dy,
+    kante: st.kante, flaeche: st.flaeche, paar: st.paar,
+    satz: st.satz, satzIndex: st.satzIndex
+  });
+}
+
+/* ---------- Zuschnitt fuer die Plattensaege ----------
+   Nur durchgehende Schnitte: die Platte wird quer in Streifen ueber die volle
+   Laenge geteilt, aus jedem Streifen werden die Teile nacheinander abgelaengt.
+   Genau so arbeitet die Saege - erst Streifen trennen, dann ablaengen. */
+function legeInStreifen(pl, st, x, y, lage) {
+  pl.teile.push({
+    nr: st.nr, name: st.name, farbe: st.farbe,
+    x, y, w: lage.w, h: lage.h, gedreht: lage.gedreht,
+    laenge: st.laenge, breite: st.breite,
+    schraege: st.schraege, ecke: st.ecke, dx: st.dx, dy: st.dy,
+    kante: st.kante, flaeche: st.flaeche
+  });
+}
+
+function packeStreifen(stuecke, nutzW, nutzH, abstand) {
+  const platten = [];
+  for (const st of stuecke) {
+    const lagen = [{ w: st.w, h: st.h, gedreht: false }];
+    if (st.drehbar && Math.abs(st.w - st.h) > 1e-9) lagen.push({ w: st.h, h: st.w, gedreht: true });
+
+    // 1. in einen vorhandenen Streifen - moeglichst wenig Hoehe verschenken
+    let beste = null;
+    for (const pl of platten)
+      for (const s of pl.streifen)
+        for (const lage of lagen) {
+          if (lage.h > s.hoehe + 1e-9) continue;
+          const x = s.benutzt + (s.benutzt > 0 ? abstand : 0);
+          if (x + lage.w > nutzW + 1e-9) continue;
+          const wert = (s.hoehe - lage.h) * 1e6 + (nutzW - x - lage.w);
+          if (!beste || wert < beste.wert) beste = { s, pl, lage, x, wert };
+        }
+    if (beste) {
+      beste.s.benutzt = beste.x + beste.lage.w;
+      legeInStreifen(beste.pl, st, beste.x, beste.s.y, beste.lage);
+      continue;
+    }
+
+    // 2. neuen Streifen anlegen - der flachste passende zuerst
+    const passend = lagen.filter(l => l.w <= nutzW + 1e-9).sort((a, b) => a.h - b.h);
+    let gesetzt = false;
+    for (const pl of platten) {
+      for (const lage of passend) {
+        const y = pl.hoehe + (pl.streifen.length ? abstand : 0);
+        if (y + lage.h > nutzH + 1e-9) continue;
+        pl.streifen.push({ y, hoehe: lage.h, benutzt: lage.w });
+        pl.hoehe = y + lage.h;
+        legeInStreifen(pl, st, 0, y, lage);
+        gesetzt = true;
+        break;
+      }
+      if (gesetzt) break;
+    }
+    if (gesetzt) continue;
+
+    // 3. neue Platte anfangen
+    const lage = passend.find(l => l.h <= nutzH + 1e-9);
+    if (!lage) return null;
+    const pl = { teile: [], streifen: [{ y: 0, hoehe: lage.h, benutzt: lage.w }], freie: [], hoehe: lage.h };
+    platten.push(pl);
+    legeInStreifen(pl, st, 0, 0, lage);
+  }
+
+  // Reste: was in den Streifen uebrig bleibt und der unbenutzte Teil darunter
+  for (const pl of platten) {
+    for (const s of pl.streifen)
+      if (nutzW - s.benutzt > 0.001) pl.freie.push({ x: s.benutzt, y: s.y, w: nutzW - s.benutzt, h: s.hoehe });
+    if (nutzH - pl.hoehe > 0.001) pl.freie.push({ x: 0, y: pl.hoehe, w: nutzW, h: nutzH - pl.hoehe });
+  }
+  return platten;
+}
+
+/* ---------- Paarbildung: zwei gleiche Schraegteile greifen ineinander ----------
+   Das zweite Teil wird um 180 Grad gedreht (Faserrichtung bleibt gleich) und die
+   Schraegen liegen mit Teileabstand aneinander. Das Paar wird als ein
+   Rechteck-Block verlegt. */
+function paarungFuer(t, abstand) {
+  const L = t.laenge, B = t.breite, dx = t.dx, dy = t.dy;
+  const hyp = Math.hypot(dx, dy);
+  let beste = null;
+  if (dy > 0) {
+    const s = abstand * hyp / dy;
+    const versatz = L - dx * (2 * dy - B) / dy + s;
+    const gewinn = 2 * L + abstand - (versatz + L);
+    if (gewinn > 0.5 && versatz >= L / 2)
+      beste = { richtung: "h", W2: versatz + L, H2: B, versatz, gewinn };
+  }
+  if (dx > 0) {
+    const s = abstand * hyp / dx;
+    const versatz = B - dy * (2 * dx - L) / dx + s;
+    const gewinn = 2 * B + abstand - (versatz + B);
+    if (gewinn > 0.5 && versatz >= B / 2 && (!beste || gewinn > beste.gewinn))
+      beste = { richtung: "v", W2: L, H2: versatz + B, versatz, gewinn };
+  }
+  return beste;
+}
+
+function bildePaare(stuecke, abstand, nutzW, nutzH) {
+  const items = [], gruppen = new Map();
+  for (const st of stuecke) {
+    if (!st.schraege) { items.push(st); continue; }
+    if (!gruppen.has(st.nr)) gruppen.set(st.nr, []);
+    gruppen.get(st.nr).push(st);
+  }
+  for (const gruppe of gruppen.values()) {
+    const t = gruppe[0];
+    const p = paarungFuer(t, abstand);
+    const passt = p && ((p.W2 <= nutzW && p.H2 <= nutzH) ||
+                        (t.drehbar && p.H2 <= nutzW && p.W2 <= nutzH));
+    let i = 0;
+    if (passt) {
+      const erstesNormal = p.richtung === "h" ? (t.ecke === "ro" || t.ecke === "ru")
+                                              : (t.ecke === "lu" || t.ecke === "ru");
+      const subs = [
+        { rot: erstesNormal ? 0 : 180, x: 0, y: 0 },
+        p.richtung === "h" ? { rot: erstesNormal ? 180 : 0, x: p.versatz, y: 0 }
+                           : { rot: erstesNormal ? 180 : 0, x: 0, y: p.versatz }
+      ];
+      for (; i + 1 < gruppe.length; i += 2)
+        items.push({ nr: t.nr, name: t.name, farbe: t.farbe,
+                     w: p.W2, h: p.H2, drehbar: t.drehbar,
+                     laenge: t.laenge, breite: t.breite,
+                     schraege: false, flaeche: 2 * t.flaeche,
+                     paar: { L: t.laenge, B: t.breite, ecke: t.ecke, dx: t.dx, dy: t.dy,
+                             W2: p.W2, H2: p.H2, subs, teilFlaeche: t.flaeche } });
+    }
+    for (; i < gruppe.length; i++) items.push(gruppe[i]);
+  }
+  return items;
+}
+
+// Paar-Bloecke nach dem Verlegen wieder in zwei Einzelteile aufloesen
+function explodierePaare(platten) {
+  for (const pl of platten) {
+    const fertig = [];
+    for (const t of pl.teile) {
+      if (!t.paar) { t.rot = t.gedreht ? 90 : 0; fertig.push(t); continue; }
+      const p = t.paar;
+      for (const sub of p.subs) {
+        let lx = sub.x, ly = sub.y, sw = p.L, sh = p.B, rot = sub.rot;
+        if (t.gedreht) { // Block selbst um 90 Grad gedreht
+          const nx = p.H2 - (ly + sh), ny = lx;
+          lx = nx; ly = ny;
+          const m = sw; sw = sh; sh = m;
+          rot = (rot + 90) % 360;
+        }
+        fertig.push({ nr: t.nr, name: t.name, farbe: t.farbe,
+                      x: t.x + lx, y: t.y + ly, w: sw, h: sh, rot,
+                      laenge: p.L, breite: p.B, schraege: true, ecke: p.ecke,
+                      dx: p.dx, dy: p.dy, kante: t.kante, flaeche: p.teilFlaeche });
+      }
+    }
+    pl.teile = fertig;
+  }
+}
+
+/* ---------- Fraeser, Abstandsregel, Pruefung ----------
+   Jeder Aussenkonturschnitt fraest den ganzen Fraeserdurchmesser aus dem
+   Zwischenraum heraus - der Fraesermittelpunkt laeuft einen halben Durchmesser
+   neben der Kontur, der Fraeser raeumt also vom Teil aus einen Durchmesser weit
+   nach aussen. Nach dem ersten Teil steht also nur noch (Abstand - Fraeser)
+   gegen das Nachbarteil, und dessen eigener Schnitt raeumt genau das weg.
+   Darum sind zwei Abstaende brauchbar:
+     Fraeser + Luft       nichts bleibt stehen, wenigster Verschnitt. Die Luft
+                          ist die Sicherheit, damit der erste Schnitt das
+                          Nachbarteil nicht streift (z. B. 8 + 1 mm).
+                          Dass der zweite Schnitt dabei fast nur in der schon
+                          gefraesten Nut laeuft, ist gewollt - er raeumt nur
+                          noch den letzten Millimeter.
+     2 x Fraeser + Steg   ein tragfaehiger Steg bleibt fuer das Vakuum stehen.
+   Schlecht ist allein der Bereich knapp ueber 2 x Fraeser: dort bleibt ein
+   Splitter stehen, der wegbricht und sich vom Vakuum loest. */
+function abstandAusRegel() {
+  const regel = el("abstandRegel").value;
+  const d = parseFloat(el("fraeser").value) || 0;
+  const luft = parseFloat(el("luftZugabe").value) || 0;
+  const steg = parseFloat(el("stegBreite").value) || 0;
+  if (!(d > 0) || regel === "frei") return null;
+  return regel === "steg" ? 2 * d + steg : d + luft;
+}
+
+// Der Abstand bedeutet je Verfahren etwas anderes: beim Fraesen der
+// Fraeserdurchmesser, bei der Saege die Schnittfuge. Beide Werte bleiben erhalten.
+let abstandGemerkt = { frei: "", saege: "" };
+let letzteSchnittart = "frei";
+
+function zeigeModusFelder() {
+  const saege = el("schnittart").value === "saege";
+  document.body.classList.toggle("saegemodus", saege);
+  // Der Mindeststeg ist immer sichtbar: er ist nicht nur die Vorgabe fuer die
+  // Regel "Steg stehen lassen", sondern auch die Splittergrenze der Pruefung
+  el("luftFeld").style.display = el("abstandRegel").value === "nichts" ? "" : "none";
+  el("abstandLabel").innerHTML = saege ? "Schnittfuge S&auml;geblatt (mm)" : "Abstand Teil zu Teil (mm)";
+  const feld = el("teileAbstand");
+  const wert = saege ? null : abstandAusRegel();
+  feld.readOnly = wert !== null;
+  feld.title = wert !== null
+    ? "Ergibt sich aus Fräserdurchmesser und Abstandsregel. Für einen eigenen Wert die Regel auf "
+      + "„eigener Abstand“ stellen."
+    : "";
+  if (wert !== null) {
+    const neu = String(Math.round(wert * 1000) / 1000);
+    if (feld.value !== neu) feld.value = neu;
+  }
+}
+
+/* Was passiert in einem Zwischenraum vom Mass "spalt"?
+   zuEng    spalt < Fraeser              der erste Schnitt greift ins Nachbarteil
+   frei     Fraeser <= spalt <= 2x       nichts bleibt stehen: was der erste Schnitt
+                                         stehen laesst, raeumt der zweite weg
+   splitter 2x < spalt < 2x + Steg       ein zu schmaler Streifen bleibt stehen
+   steg     spalt >= 2x + Steg           ein tragfaehiger Steg bleibt stehen        */
+function spaltBefund(spalt, d, steg) {
+  if (spalt < d - 0.001) return "zuEng";
+  const stehend = spalt - 2 * d;
+  if (stehend < 0.001) return "frei";
+  return stehend < steg - 0.001 ? "splitter" : "steg";
+}
+
+function fraeserPruefung(platten, d, steg) {
+  if (!(d > 0)) return null;
+  const zuEng = [], splitter = [];
+  let engsterSteg = null;
+  platten.forEach((pl, i) => {
+    const r = pl.teile;
+    for (let a = 0; a < r.length; a++)
+      for (let b = a + 1; b < r.length; b++)
+        for (const achse of [0, 1]) {
+          const p = achse ? "y" : "x", q = achse ? "x" : "y";
+          const mp = achse ? "h" : "w", mq = achse ? "w" : "h";
+          // nur Teile, die sich quer zur Achse wirklich gegenueberstehen
+          const ueber = Math.min(r[a][q] + r[a][mq], r[b][q] + r[b][mq]) -
+                        Math.max(r[a][q], r[b][q]);
+          if (ueber <= 0.001) continue;
+          const spalt = Math.max(r[a][p], r[b][p]) -
+                        Math.min(r[a][p] + r[a][mp], r[b][p] + r[b][mp]);
+          if (spalt < -0.001) continue;        // ueberlappen in dieser Achse
+          const art = spaltBefund(spalt, d, steg);
+          const eintrag = { platte: i + 1, spalt, stehend: spalt - 2 * d, achse,
+                            // Lage des Spalts, fuer die Raeumschnitte:
+                            // von/bis = die beiden Teilekanten laengs der Achse,
+                            // q1/q2 = so weit stehen sich die Teile gegenueber
+                            von: Math.min(r[a][p] + r[a][mp], r[b][p] + r[b][mp]),
+                            bis: Math.max(r[a][p], r[b][p]),
+                            q1: Math.max(r[a][q], r[b][q]),
+                            q2: Math.min(r[a][q] + r[a][mq], r[b][q] + r[b][mq]),
+                            a: r[a].nr + " " + r[a].name, b: r[b].nr + " " + r[b].name };
+          if (art === "zuEng") zuEng.push(eintrag);
+          else if (art === "splitter") splitter.push(eintrag);
+          else if (art === "steg" && (engsterSteg === null || spalt - 2 * d < engsterSteg))
+            engsterSteg = spalt - 2 * d;
+        }
+  });
+  /* Der Plattenrand wird bewusst NICHT geprueft (Entscheidung vom 19.11.2026):
+     Am Rand bleibt zwar auch ein Streifen stehen (nur ein Schnitt, also Rand − D),
+     aber wenn der wegfliegt, landet er neben der Platte. Gefaehrlich ist nur ein
+     Splitter MITTEN in der Platte - der legt sich auf ein Teil und laeuft in den
+     Fraeser. */
+  return { zuEng, splitter, engsterSteg, d, steg };
+}
+
+/* ---------- Raeumschnitte ----------
+   Bleibt zwischen zwei Teilen ein Splitter stehen, bekommt der Spalt einen
+   eigenen Fraesweg: eine gerade Bahn mittig im Spalt. Der Fraeser raeumt dort
+   seinen vollen Durchmesser weg und kommt beiden Teilen nicht naeher als
+   (Spalt - Fraeser)/2 - bei einem Splitterspalt (>= 2 x Fraeser) also nie
+   naeher als ein halber Durchmesser. Danach raeumen die beiden Teilekonturen
+   den Rest weg, genau wie bei einem Abstand von Fraeser + Luft.
+
+   Gefahren wird die Bahn ZUERST, solange die Platte noch ganz ist und das
+   Vakuum am besten haelt. Die runden Bahnenden raeumen von selbst einen
+   halben Durchmesser ueber die Endpunkte hinaus - ein Ueberstand ist also
+   nicht noetig, und weil die Bahnmitte in Spaltrichtung mindestens einen
+   vollen Durchmesser von jeder Teilekante entfernt liegt, kann auch das
+   runde Ende kein Teil treffen.
+
+   Ist der stehende Streifen breiter als der Fraeser, werden mehrere Bahnen
+   nebeneinander gelegt (kommt nur vor, wenn der Mindeststeg groesser ist als
+   der Fraeserdurchmesser). */
+function raeumWege(pl, d, steg) {
+  if (!(d > 0)) return [];
+  const roh = [];
+  for (const e of fraeserPruefung([pl], d, steg).splitter) {
+    if (e.q2 - e.q1 <= 0.001) continue;
+    const bahnen = Math.max(1, Math.ceil(e.stehend / d - 0.001));
+    for (let i = 0; i < bahnen; i++)
+      roh.push({ achse: e.achse, q1: e.q1, q2: e.q2,
+                 mitte: e.von + d + e.stehend * (i + 0.5) / bahnen });
+  }
+  // Bahnen, die auf derselben Linie liegen und sich ueberlappen, zusammenfassen
+  const wege = [];
+  for (const b of roh.sort((x, y) => x.achse - y.achse || x.mitte - y.mitte || x.q1 - y.q1)) {
+    const letzt = wege[wege.length - 1];
+    if (letzt && letzt.achse === b.achse && Math.abs(letzt.mitte - b.mitte) < 0.01 &&
+        b.q1 <= letzt.q2 + 0.01) {
+      letzt.q2 = Math.max(letzt.q2, b.q2);
+      continue;
+    }
+    wege.push({ ...b });
+  }
+  return wege.map(b => b.achse
+    ? { x1: b.q1, y1: b.mitte, x2: b.q2, y2: b.mitte, breite: d }
+    : { x1: b.mitte, y1: b.q1, x2: b.mitte, y2: b.q2, breite: d });
+}
+
+/* Fundstellen zusammengefasst: gleiche Spaltbreite = eine Zeile, mit Anzahl und
+   Platten. Vorher stand jede Stelle einzeln da ("Platte 1: 1 Teil 1 – 1 Teil 1,
+   Abstand 10 mm" siebenmal untereinander) - das sagte nichts. Wo genau die
+   Stellen liegen, zeigt die Zeichnung. */
+function stellenListe(liste) {
+  const gruppen = new Map();
+  for (const e of liste) {
+    const k = fmtMm(e.spalt);
+    if (!gruppen.has(k)) gruppen.set(k, { spalt: e.spalt, stehend: e.stehend, anzahl: 0, platten: [] });
+    const g = gruppen.get(k);
+    g.anzahl++;
+    g.platten.push(e.platte);
+  }
+  const zeilen = [...gruppen.values()].sort((a, b) => b.anzahl - a.anzahl || a.spalt - b.spalt);
+  return "<ul>" + zeilen.slice(0, 5).map(g =>
+    "<li><b>" + g.anzahl + " &times;</b> Spalt " + fmtMm(g.spalt) + " mm" +
+    (g.stehend > 0.001 ? ", " + fmtMm(g.stehend) + " mm bleiben stehen" : "") +
+    " &ndash; " + plattenText(g.platten) + "</li>").join("") +
+    (zeilen.length > 5 ? "<li>&hellip; und " + (zeilen.length - 5) + " weitere Spaltbreiten</li>" : "") +
+    "</ul>";
+}
+
+// [1, 2, 3, 5] -> "Platten 1–3, 5"
+function plattenText(nummern) {
+  const n = [...new Set(nummern)].sort((a, b) => a - b);
+  const teile = [];
+  for (let i = 0; i < n.length; i++) {
+    let j = i;
+    while (j + 1 < n.length && n[j + 1] === n[j] + 1) j++;
+    teile.push(j > i + 1 ? n[i] + "&ndash;" + n[j] : j === i + 1 ? n[i] + ", " + n[j] : String(n[i]));
+    i = j;
+  }
+  return (n.length === 1 ? "Platte " : "Platten ") + teile.join(", ");
+}
+
+function zeigeFraeserBefund(platten, saege) {
+  const kasten = el("fraeserBefund");
+  kasten.innerHTML = "";
+  if (saege) return;
+  const d = parseFloat(el("fraeser").value) || 0;
+  const steg = parseFloat(el("stegBreite").value) || 0;
+  if (!(d > 0)) return;
+  const b = fraeserPruefung(platten, d, steg);
+  let html = "";
+
+  const luft = parseFloat(el("luftZugabe").value) || 0;
+
+  if (b.zuEng.length)
+    html += '<div class="warnung"><b>Abstand kleiner als der Fr&auml;ser.</b> Mindestens ' +
+      fmtMm(d + (luft || 1)) + " mm Abstand einstellen." +
+      '<span class="erklaerung"> Mit ' + fmtMm(d) +
+      " mm Fr&auml;ser greift schon der erste Schnitt an diesen Stellen ins Nachbarteil &ndash; das Teil " +
+      "wird zu klein.</span>" + stellenListe(b.zuEng) + "</div>";
+
+  // Mit Raeumschnitten ist der Splitter erledigt, bevor er entsteht - dann ist
+  // das keine Warnung mehr, sondern nur noch eine Ansage, was zu fraesen ist
+  const wege = platten.reduce((n, pl) => n + (pl.raeumWege || []).length, 0);
+  if (b.splitter.length && wege)
+    html += '<div class="gut"><b>' + b.splitter.length +
+      (b.splitter.length === 1 ? " Splitterstelle" : " Splitterstellen") + " &ndash; " + wege +
+      (wege === 1 ? " R&auml;umschnitt" : " R&auml;umschnitte") + " erzeugt.</b> Sie werden <b>zuerst</b> " +
+      "gefahren, solange die Platte noch ganz ist." +
+      '<span class="erklaerung"> Die Bahnen liegen mittig im Spalt, stehen rot in der Zeichnung und im ' +
+      "DXF auf der Ebene RAEUMEN &ndash; danach bleibt an diesen Stellen nichts mehr stehen.</span>" +
+      stellenListe(b.splitter) + "</div>";
+  else if (b.splitter.length) {
+    /* Ohne Raeumschnitte. Vorne steht, was es wirklich loest - ein Knopf statt einer
+       Zahlenempfehlung: Der eingestellte Abstand ist nur der kleinste, wo versetzte
+       Reihen aufeinandertreffen, bleibt das Doppelte stehen, und daran aendert im
+       Bereich "nichts stehen lassen" kein Zahlenwert etwas (nur Abstand = genau der
+       Fraeser waere auch verdoppelt sauber - ohne jede Luft). Sicher frei von
+       Splittern ist man ohne Raeumschnitte nur mit "Steg stehen lassen": jeder Spalt
+       ist dann mindestens 2 x Fraeser + Steg, das Doppelte erst recht. */
+    const abstand = parseFloat(el("teileAbstand").value) || 0;
+    const alleAusLage = b.splitter.every(e => e.spalt > abstand + 0.01);
+    const n = b.splitter.length;
+    html += '<div class="warnung"><b>' + n + (n === 1 ? " Stelle, an der" : " Stellen, an denen") +
+      " ein schmaler Streifen stehen bliebe.</b> " +
+      (alleAusLage
+        ? "Das liegt nicht an deiner Einstellung, sondern an der Lage der Teile. "
+        : "Dein Abstand von " + fmtMm(abstand) + " mm liegt selbst im Splitterbereich (&uuml;ber " +
+          fmtMm(2 * d) + " und unter " + fmtMm(2 * d + steg) + " mm). ") +
+      "R&auml;umschnitte fr&auml;sen solche Streifen weg, bevor sie entstehen." +
+      '<button type="button" class="klein" id="btnRaeumAn">R&auml;umschnitte einschalten</button>' +
+      '<span class="erklaerung">Schmaler als der Mindeststeg von ' + fmtMm(steg) + " mm bricht so ein " +
+      "Streifen weg, l&ouml;st sich vom Vakuum und kann in den Fr&auml;ser laufen. In der Zeichnung sind " +
+      "die Stellen orange markiert." +
+      (alleAusLage
+        ? " Der eingestellte Abstand ist der <i>kleinste</i>: Wo Reihen verschieden breiter Teile " +
+          "aufeinandertreffen, bleibt das Doppelte &uuml;brig."
+        : "") +
+      " Ohne R&auml;umschnitte hilft nur die Abstandsregel &bdquo;Steg stehen lassen&ldquo; (" +
+      fmtMm(2 * d + steg) + " mm): dann bleibt &uuml;berall ein voller Steg &ndash; das kostet aber " +
+      "Platz.</span>" + stellenListe(b.splitter) + "</div>";
+  }
+
+  if (!html)
+    html = '<div class="gut">Fr&auml;serpr&uuml;fung mit ' + fmtMm(d) + " mm Fr&auml;ser: in Ordnung. " +
+      (b.engsterSteg === null
+        ? "Zwischen den Teilen bleibt nichts stehen."
+        : "Schmalster Steg zwischen zwei Teilen " + fmtMm(b.engsterSteg) + " mm.") +
+      '<span class="erklaerung"> Der Plattenrand wird nicht gepr&uuml;ft &ndash; ein Abschnitt, der dort ' +
+      "wegfliegt, landet neben der Platte.</span></div>";
+  kasten.innerHTML = html;
+
+  // Der Knopf setzt nur den Haken - neu gerechnet und gespeichert wird ueber
+  // dieselben change-Listener wie beim Anklicken von Hand
+  const knopf = kasten.querySelector("#btnRaeumAn");
+  if (knopf) knopf.addEventListener("click", () => {
+    const haken = el("raeumschnitte");
+    haken.checked = true;
+    haken.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+/* ---------- Teile zusammenschieben ----------
+   Der Packer legt die Teile in Faechern ab, dabei bleiben zwischen den Teilen
+   krumme Zwischenraeume uebrig - gerade die, in denen ein Splitter stehen bleibt
+   oder der Fraeser halb in der Luft laeuft. Darum wird jedes Teil nach dem
+   Verlegen so weit zurueckgeschoben, wie der eingestellte Abstand es zulaesst.
+   Ergebnis: entweder genau der eingestellte Abstand oder ein grosses zusammen-
+   haengendes Reststueck - und nichts Krummes dazwischen. Nur beim Fraesen; bei
+   der Saege wuerde das die durchgehenden Schnitte zerstoeren. */
+function schiebeZusammen(platten, abstand) {
+  for (const pl of platten)
+    for (let runde = 0; runde < 3; runde++)
+      for (const achse of [0, 1]) {
+        const p = achse ? "y" : "x", q = achse ? "x" : "y";
+        const mp = achse ? "h" : "w", mq = achse ? "w" : "h";
+        for (const t of [...pl.teile].sort((a, b) => a[p] - b[p])) {
+          let grenze = 0;
+          for (const o of pl.teile) {
+            if (o === t) continue;
+            // Quer zur Schubrichtung muessen sie sich so nahe stehen, dass der
+            // Abstand nicht schon dort eingehalten ist - sonst stoeren sie nicht
+            const quer = Math.max(o[q], t[q]) - Math.min(o[q] + o[mq], t[q] + t[mq]);
+            if (quer >= abstand - 0.001) continue;
+            if (o[p] + o[mp] > t[p] + 0.001) continue;      // liegt nicht davor
+            grenze = Math.max(grenze, o[p] + o[mp] + abstand);
+          }
+          if (t[p] - grenze > 0.001) t[p] = grenze;
+        }
+      }
+}
+
+/* ---------- Saetze: Teile, die zusammen verbaut werden ----------
+   Beispiel L-Winkel: Nr. 1 und Nr. 2 gehoeren zusammen. Beide liegen als ein
+   Block auf derselben Platte nebeneinander, also liegt auf jeder Platte
+   automatisch zu jedem Teil 1 auch ein Teil 2. */
+/* Eine "Einheit" ist das, was beim Verlegen zusammenbleiben muss: entweder ein
+   einzelnes Teil oder ein fertiges Element einer Gruppe (z. B. 1 Boden + 2 Seiten).
+   Ein Element wird NICHT als starrer Block verlegt - das kostete deutlich mehr
+   Verschnitt. Verlangt wird nur, dass alle Teile eines Elements auf DERSELBEN
+   Platte landen; wie sie dort liegen, ist gleichgueltig. */
+function bildeEinheiten(stuecke) {
+  const einheiten = [], saetze = new Map();
+  for (const st of stuecke) {
+    if (!st.satz) { einheiten.push(einheitAus([st])); continue; }
+    if (!saetze.has(st.satz)) saetze.set(st.satz, new Map());
+    const nachNr = saetze.get(st.satz);
+    if (!nachNr.has(st.nr)) nachNr.set(st.nr, []);
+    nachNr.get(st.nr).push(st);
+  }
+  for (const [name, nachNr] of saetze) {
+    const gruppen = [...nachNr.values()].filter(g => g.length);
+    // Eine Gruppe aus nur einem Teil ist keine - die Teile gehen einzeln
+    if (gruppen.length < 2) {
+      gruppen.forEach(g => g.forEach(st => einheiten.push(einheitAus([st]))));
+      continue;
+    }
+    // Wie viele fertige Elemente stecken drin? Groesster gemeinsamer Teiler der
+    // Anzahlen: aus 3 x Boden und 6 x Seite werden 3 Elemente zu je 1 + 2 Teilen.
+    const elemente = gruppen.map(g => g.length).reduce(ggT);
+    const jeElement = gruppen.map(g => g.length / elemente);
+    for (let i = 0; i < elemente; i++) {
+      const mitglieder = [];
+      gruppen.forEach((g, k) => {
+        for (let j = 0; j < jeElement[k]; j++) {
+          const st = g[i * jeElement[k] + j];
+          st.satzIndex = i + 1;          // Elementnummer - fuer Tabelle und Fraesfolge
+          mitglieder.push(st);
+        }
+      });
+      einheiten.push(einheitAus(mitglieder, name, i + 1));
+    }
+  }
+  return einheiten;
+}
+
+function einheitAus(stuecke, name, nr) {
+  // Innerhalb einer Einheit das groesste Teil zuerst - das legt sich besser
+  const sortiert = [...stuecke].sort((a, b) => b.w * b.h - a.w * a.h);
+  return {
+    name, nr, stuecke: sortiert,
+    flaeche: sortiert.reduce((s, t) => s + t.w * t.h, 0),
+    w: Math.max(...sortiert.map(t => t.w)),
+    h: Math.max(...sortiert.map(t => t.h))
+  };
+}
+
+/* Verlegt Einheit fuer Einheit. Passt nicht die ganze Einheit auf eine Platte,
+   wird der Versuch zurueckgenommen und die naechste Platte probiert - so bleibt
+   ein Element immer beisammen, ohne dass seine Teile aneinandergeklebt werden. */
+function versuchePlatte(pl, stuecke, abstand, bewertung) {
+  const sicherung = pl.freie.map(f => ({ ...f }));
+  const vorher = pl.teile.length;
+  for (const st of stuecke) {
+    const pos = findeBestePosition(pl.freie, st.w + abstand, st.h + abstand, st.drehbar, bewertung);
+    if (!pos) { pl.freie = sicherung; pl.teile.length = vorher; return false; }
+    setzeTeil(pl, st, pos, abstand);
+  }
+  return true;
+}
+
+/* Geht eine Einheit ueberhaupt auf eine leere Platte? Sonst kommen ihre Teile
+   einzeln in die Liste - lieber getrennte Platten als gar kein Ergebnis. */
+function passtEinheit(einheit, nutzW, nutzH, abstand) {
+  const pl = { freie: [{ x: 0, y: 0, w: nutzW + abstand, h: nutzH + abstand }], teile: [] };
+  return versuchePlatte(pl, einheit.stuecke, abstand, bssf);
+}
+
+function packeEinheiten(einheiten, nutzW, nutzH, abstand, bewertung) {
+  const platten = [];
+  for (const einheit of einheiten) {
+    let gesetzt = false;
+    for (const pl of platten)
+      if (versuchePlatte(pl, einheit.stuecke, abstand, bewertung)) { gesetzt = true; break; }
+    if (gesetzt) continue;
+    const pl = { freie: [{ x: 0, y: 0, w: nutzW + abstand, h: nutzH + abstand }], teile: [] };
+    if (!versuchePlatte(pl, einheit.stuecke, abstand, bewertung)) return null;
+    platten.push(pl);
+  }
+  return platten;
+}
+
+/* ---------- Fraesreihenfolge ----------
+   Grosse Teile zuerst: solange die Platte noch ganz ist, haelt das Vakuum am
+   besten. Kleine Teile zuerst ist die Gegenposition - kleine Teile haben wenig
+   Flaeche und verlieren den Halt, wenn die Platte schon durchloechert ist.
+   Teile eines Satzes bleiben beieinander, sie werden ja gleich zusammengeleimt. */
+function ordneFraesfolge(teile) {
+  if (el("schnittart").value === "saege")
+    return [...teile].sort((a, b) => a.y - b.y || a.x - b.x);
+  const art = el("reihenfolge") ? el("reihenfolge").value : "lage";
+  if (art === "lage") return [...teile].sort((a, b) => a.kx - b.kx || a.ky - b.ky);
+  const gross = art === "gross";
+  const blockWert = new Map();
+  for (const t of teile) {
+    if (!t.satz) continue;
+    const f = t.w * t.h;
+    if (!blockWert.has(t.satz) || blockWert.get(t.satz) < f) blockWert.set(t.satz, f);
+  }
+  const wert = t => (t.satz && blockWert.has(t.satz) ? blockWert.get(t.satz) : t.w * t.h);
+  return [...teile].sort((a, b) => {
+    const d = gross ? wert(b) - wert(a) : wert(a) - wert(b);
+    if (Math.abs(d) > 0.001) return d;
+    if ((a.satz || "") !== (b.satz || ""))
+      return (a.satz || "").localeCompare(b.satz || "", "de");
+    // innerhalb eines Satzes: Stueck fuer Stueck, damit man gleich verleimen kann
+    if ((a.satzIndex || 0) !== (b.satzIndex || 0)) return (a.satzIndex || 0) - (b.satzIndex || 0);
+    const e = gross ? b.w * b.h - a.w * a.h : a.w * a.h - b.w * b.h;
+    return Math.abs(e) > 0.001 ? e : (a.kx - b.kx || a.ky - b.ky);
+  });
+}
+
+function teileInFolge(pl, L, B, rand, np, bz) {
+  return ordneFraesfolge(pl.teile.map(t => {
+    const k = maschinenKoordinaten(t, rand + t.x, rand + t.y, L, B, np, bz);
+    return { ...t, kx: k.x, ky: k.y };
+  }));
+}
+
+function optimiere(ohneScrollen) {
+  const meldungen = el("meldungen");
+  meldungen.innerHTML = "";
+  // Muss vor dem Lesen des Abstands laufen: bei gesetzter Abstandsregel
+  // ergibt sich der Abstand erst aus Fraeserdurchmesser und Regel
+  zeigeModusFelder();
+  speichern();
+
+  const L = parseFloat(el("plattenLaenge").value);
+  const B = parseFloat(el("plattenBreite").value);
+  const rand = parseFloat(el("randAbstand").value) || 0;
+  const abstand = parseFloat(el("teileAbstand").value) || 0;
+
+  if (!(L > 0) || !(B > 0)) return warne("Bitte ein gültiges Plattenmaß eingeben.");
+  const nutzW = L - 2 * rand, nutzH = B - 2 * rand;
+  if (nutzW <= 0 || nutzH <= 0) return warne("Der Randabstand ist größer als die halbe Platte.");
+
+  const teile = leseTeile().filter(t => t.anzahl > 0 && t.laenge > 0 && t.breite > 0);
+  if (!teile.length) return warne("Bitte mindestens ein Teil mit Maß und Anzahl eingeben.");
+
+  // Zu grosse Teile abfangen
+  const zuGross = teile.filter(t =>
+    !( (t.laenge <= nutzW && t.breite <= nutzH) ||
+       (t.drehbar && t.breite <= nutzW && t.laenge <= nutzH) ));
+  if (zuGross.length)
+    return warne("Diese Teile passen nicht auf die Platte (Nutzmaß " +
+      fmt(nutzW) + " × " + fmt(nutzH) + " mm): " +
+      zuGross.map(t => t.name + " (" + fmt(t.laenge) + " × " + fmt(t.breite) + ")").join(", "));
+
+  // Unvollstaendige Schraegen abfangen
+  const schlecht = teile.filter(t => t.schraege &&
+    !(t.dx > 0 && t.dy > 0 && t.dx <= t.laenge + 0.001 && t.dy <= t.breite + 0.001));
+  if (schlecht.length)
+    return warne("Bitte die Schräge vervollständigen (zwei Werte, dx/dy höchstens Länge/Breite) bei: " +
+      schlecht.map(t => t.name).join(", "));
+
+  // Einzelstuecke ausmultiplizieren
+  const stuecke = [];
+  for (const t of teile)
+    for (let i = 0; i < t.anzahl; i++)
+      stuecke.push({ nr: t.nr, name: t.name, farbe: t.farbe, w: t.laenge, h: t.breite,
+                     laenge: t.laenge, breite: t.breite, drehbar: t.drehbar,
+                     schraege: t.schraege, ecke: t.ecke, dx: t.dx, dy: t.dy,
+                     kante: t.kante, flaeche: t.flaeche, satz: t.satz });
+
+  const saege = el("schnittart").value === "saege";
+
+  // Gruppen, deren Anzahlen nicht aufgehen, auch im Ergebnis melden
+  for (const g of gruppenUebersicht(teile)) {
+    if (!g.echt) continue;
+    const v = gruppenVorschlag(g);
+    if (!v) continue;
+    merkeMeldung("Gruppe " + g.name + ": die Anzahlen gehen nicht auf – es wird " + g.elemente +
+      (g.elemente === 1 ? " Element" : " Elemente") + " daraus. Für " + v.elemente +
+      (v.elemente === 1 ? " Element" : " Elemente") + " müsste " +
+      v.aenderungen.map(a => "Teil " + a.nr + " (" + a.name + ") " + a.soll +
+        " Stück haben statt " + a.ist).join(", und ") + ".");
+  }
+
+  // Beim Fraesen wird in "Einheiten" verlegt: einzelne Teile, paarweise
+  // verschachtelte Schraegteile und je ein fertiges Element einer Gruppe. Bei
+  // der Saege geht beides nicht - dort muss jeder Schnitt durchgehen.
+  let packliste;
+  if (saege) {
+    packliste = stuecke;
+    if (stuecke.some(t => t.satz))
+      merkeMeldung("Plattensäge: die Teile einer Gruppe landen nicht zwingend auf derselben " +
+            "Platte – dafür müsste der Zuschnitt von durchgehenden Schnitten abweichen. " +
+            "Die Anzahl bleibt gekoppelt.");
+  } else {
+    const mitSatz = stuecke.filter(t => t.satz);
+    const ohneSatz = stuecke.filter(t => !t.satz);
+    packliste = [
+      ...bildePaare(ohneSatz, abstand, nutzW, nutzH).map(st => einheitAus([st])),
+      ...bildeEinheiten(mitSatz)
+    ];
+    // Eine Einheit, die schon leer nicht auf die Platte geht, ist nicht verlegbar
+    const zuGrossEinheit = packliste.filter(e => e.stuecke.length > 1 &&
+      !passtEinheit(e, nutzW, nutzH, abstand));
+    if (zuGrossEinheit.length) {
+      merkeMeldung("Diese Elemente passen zusammen nicht auf eine Platte, ihre Teile werden " +
+            "einzeln verlegt: " +
+            zuGrossEinheit.map(e => "Gruppe " + e.name + ", Element " + e.nr).join("; ") + ".");
+      packliste = packliste.flatMap(e => zuGrossEinheit.includes(e)
+        ? e.stuecke.map(st => einheitAus([st])) : [e]);
+    }
+  }
+
+  // Mehrere Sortierungen und Bewertungen probieren, bestes Ergebnis behalten
+  const sortierungen = saege ? [
+    (a, b) => b.w * b.h - a.w * a.h,
+    (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h,
+    (a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h) || b.w * b.h - a.w * a.h,
+    (a, b) => b.w - a.w || b.h - a.h,
+    (a, b) => b.h - a.h || b.w - a.w
+  ] : [
+    (a, b) => b.flaeche - a.flaeche,
+    (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.flaeche - a.flaeche,
+    (a, b) => Math.min(b.w, b.h) - Math.min(a.w, a.h) || b.flaeche - a.flaeche,
+    (a, b) => b.w - a.w || b.h - a.h,
+    (a, b) => b.h - a.h || b.w - a.w,
+    // Erst die Elemente (mehrere Teile), dann die Einzelteile als Lueckenfueller
+    (a, b) => b.stuecke.length - a.stuecke.length || b.flaeche - a.flaeche
+  ];
+  /* Jede Belegung wird gleich fertig gerechnet (zusammenschieben) und dann
+     bewertet. Reihenfolge der Kriterien:
+       1. Plattenzahl       - zaehlt immer zuerst, darum kann die Splitterregel
+                              NIE eine zusaetzliche Platte kosten
+       2. Splitterstellen   - nur wenn der Schalter an ist
+       3. Belegung der letzten Platte - je leerer, desto groesser das Reststueck
+     Der Abstand der Groessenordnungen (1e15 / 1e9) haelt die Reihenfolge ein:
+     eine Plattenflaeche liegt bei rund 5,7 Mio mm2, also weit unter 1e9. */
+  const dPruef = saege ? 0 : (parseFloat(el("fraeser").value) || 0);
+  const stegPruef = parseFloat(el("stegBreite").value) || 0;
+  const meideSplitter = dPruef > 0 && el("splitterMeiden").checked;
+  let bestes = null;
+  const merke = platten => {
+    if (!platten) return;
+    if (!saege) schiebeZusammen(platten, abstand);
+    const letzte = platten[platten.length - 1];
+    const restNutzung = letzte.teile.reduce((s, t) => s + t.w * t.h, 0);
+    const splitter = meideSplitter
+      ? fraeserPruefung(platten, dPruef, stegPruef).splitter.length : 0;
+    const wert = platten.length * 1e15 + splitter * 1e9 + restNutzung;
+    if (!bestes || wert < bestes.wert) bestes = { platten, wert, splitter };
+  };
+  for (const sort of sortierungen) {
+    if (saege) merke(packeStreifen([...packliste].sort(sort), nutzW, nutzH, abstand));
+    else for (const bewertung of [bssf, baf])
+      merke(packeEinheiten([...packliste].sort(sort), nutzW, nutzH, abstand, bewertung));
+  }
+  if (!bestes) return warne("Keine Lösung gefunden – bitte Eingaben prüfen.");
+
+  // Die Liste der freien Flaechen genauso neu aufbauen, wie der Packer sie fuehrt
+  if (!saege)
+    for (const pl of bestes.platten)
+      pl.freie = pl.teile.reduce(
+        (freie, t) => belege(freie, { x: t.x, y: t.y, w: t.w + abstand, h: t.h + abstand }),
+        [{ x: 0, y: 0, w: nutzW + abstand, h: nutzH + abstand }]);
+
+  // Groesstes zusammenhaengendes Reststueck je Platte (aus den freien Rechtecken)
+  for (const pl of bestes.platten) {
+    let rest = null;
+    for (const fr of pl.freie) {
+      const w = Math.min(fr.w, nutzW - fr.x), h = Math.min(fr.h, nutzH - fr.y);
+      if (w > 0 && h > 0 && (!rest || w * h > rest.w * rest.h)) rest = { w, h };
+    }
+    pl.rest = rest;
+  }
+
+  // Belegung am gewaehlten Nullpunkt beginnen lassen: der Packer fuellt
+  // intern immer von links oben, also das Layout passend spiegeln
+  const np = el("nullpunkt").value;
+  for (const pl of bestes.platten) {
+    for (const t of pl.teile) {
+      if (np[0] === "r") t.x = nutzW - (t.x + t.w);
+      if (np[1] === "u") t.y = nutzH - (t.y + t.h);
+    }
+    // Die Schnittlinien der Saege wandern mit
+    if (pl.streifen && np[1] === "u")
+      for (const s of pl.streifen) s.y = nutzH - (s.y + s.hoehe);
+  }
+
+  // Paar-Bloecke in ihre zwei Teile aufloesen (nach dem Spiegeln:
+  // die innere Anordnung eines Paares darf nicht gespiegelt werden)
+  explodierePaare(bestes.platten);
+
+  // Raeumschnitte zum Schluss, auf der endgueltigen Lage der Teile. Ohne sie
+  // werden die Splitterstellen gemerkt, damit die Zeichnung sie markieren kann.
+  const mitRaeumen = !saege && el("raeumschnitte").checked;
+  for (const pl of bestes.platten) {
+    pl.raeumWege = mitRaeumen ? raeumWege(pl, dPruef, stegPruef) : [];
+    pl.splitterStellen = !saege && !mitRaeumen && dPruef > 0
+      ? fraeserPruefung([pl], dPruef, stegPruef).splitter : [];
+  }
+
+  zeigeErgebnis(bestes.platten, L, B, rand, stuecke, np, el("bezugsecke").value, ohneScrollen, saege);
+}
+
+function warne(text) {
+  merkeMeldung(text);
+  el("ergebnisKarte").style.display = "none";
+}
+
+// Hinweis, der das Ergebnis nicht verhindert
+function merkeMeldung(text) {
+  el("meldungen").insertAdjacentHTML("beforeend", '<div class="warnung">' + text + "</div>");
+}
+
+/* ---------- Darstellung ---------- */
+function fmt(z) { return (Math.round(z * 10) / 10).toLocaleString("de-DE"); }
+// Ohne Tausenderpunkt: fuer Koordinaten und Masse, die an der Maschine eingetippt werden
+function fmtMm(z) { return (Math.round(z * 10) / 10).toLocaleString("de-DE", { useGrouping: false }); }
+function fmtM2(mm2) { return (mm2 / 1e6).toLocaleString("de-DE", { maximumFractionDigits: 2 }); }
+
+/* Maschinenkoordinaten eines Teils: X/Y = Abstand vom Nullpunkt np zur
+   gewaehlten Bezugsecke bz des Teils. x/y sind SVG-Koordinaten (links oben). */
+function maschinenKoordinaten(t, x, y, L, B, np, bz) {
+  bz = bz || np;
+  const eckeX = bz[0] === "l" ? x : x + t.w;
+  const eckeY = bz[1] === "o" ? y : y + t.h;
+  const p = maschinenPunkt([eckeX, eckeY], L, B, np);
+  return { x: p[0], y: p[1], eckeX, eckeY };
+}
+
+let letztesErgebnis = null;
+
+function zeigeErgebnis(platten, L, B, rand, stuecke, np, bz, ohneScrollen, saege) {
+  letztesErgebnis = { platten, L, B, rand, np, bz };
+  const teileFlaeche = stuecke.reduce((s, t) => s + t.flaeche, 0);
+  const plattenFlaeche = platten.length * L * B;
+  const verschnitt = 100 * (1 - teileFlaeche / plattenFlaeche);
+
+  el("zusammenfassung").innerHTML =
+    kennzahl(platten.length, platten.length === 1 ? "Platte benötigt" : "Platten benötigt") +
+    kennzahl(fmt(L) + " × " + fmt(B), "Plattenformat (mm)") +
+    kennzahl(stuecke.length, "Teile") +
+    kennzahl(fmtM2(teileFlaeche) + " m²", "Teilefläche") +
+    kennzahl(verschnitt.toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " %", "Verschnitt");
+
+  el("kantenHinweis").innerHTML = umleimerText();
+  el("lackHinweis").innerHTML = lackText();
+  zeigeFraeserBefund(platten, saege);
+
+  const behaelter = el("platten");
+  behaelter.innerHTML = "";
+  platten.forEach((pl, i) => {
+    const belegt = pl.teile.reduce((s, t) => s + t.flaeche, 0);
+    const div = document.createElement("div");
+    div.className = "platte";
+    const prozent = z => z.toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " %";
+    div.innerHTML = "<h3>Platte " + (i + 1) + " von " + platten.length +
+      '<button type="button" class="klein dxfBtn" data-i="' + i +
+      '">als DXF speichern</button></h3>' +
+      '<div class="zusammenfassung proPlatte">' +
+      kennzahl(prozent(100 * (1 - belegt / (L * B))), "Verschnitt") +
+      kennzahl(pl.teile.length, "Teile") +
+      kennzahl(prozent(100 * belegt / (L * B)), "belegt") +
+      (pl.rest ? kennzahl(fmtMm(pl.rest.w) + " × " + fmtMm(pl.rest.h),
+                          "größtes Reststück (mm)", "grau") : "") +
+      "</div>";
+    div.insertAdjacentHTML("beforeend",
+      '<div class="zoomleiste">' +
+      '<button type="button" class="klein zGanz">Ganze Platte</button></div>');
+    if (saege)
+      div.insertAdjacentHTML("beforeend",
+        '<p class="hinweis erklaerung">Plattens&auml;ge: die roten Linien sind die durchgehenden Trennschnitte. ' +
+        "Erst die Streifen quer abtrennen, dann im Streifen abl&auml;ngen.</p>");
+    div.insertAdjacentHTML("beforeend", zeichnePlatte(pl, L, B, rand, np, bz));
+    div.insertAdjacentHTML("beforeend", koordinatenTabelle(pl, L, B, rand, np, bz));
+    const svg = div.querySelector("svg");
+    aktiviereZoom(svg);
+    div.querySelector(".zGanz").addEventListener("click", () => svg.zoomGanz());
+    behaelter.appendChild(div);
+  });
+  behaelter.querySelectorAll(".dxfBtn").forEach(btn =>
+    btn.addEventListener("click", () => speichereDxf(+btn.dataset.i)));
+
+  el("ergebnisKarte").style.display = "";
+  if (!ohneScrollen) el("ergebnisKarte").scrollIntoView({ behavior: "smooth" });
+}
+
+function kennzahl(wert, text, art) {
+  return '<div class="kennzahl' + (art ? " " + art : "") + '"><b>' + wert +
+         "</b><span>" + text + "</span></div>";
+}
+
+function meter(mm) {
+  return (mm / 1000).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " m";
+}
+
+// Zeile "Umleimerbedarf" ueber den Plattenplaenen
+function umleimerText() {
+  if (!el("kantenAn").checked) return "";
+  const bedarf = umleimerBedarf(leseTeile().filter(t => t.anzahl > 0 && t.laenge > 0 && t.breite > 0));
+  if (!bedarf.size) return "";
+  const teile = [...bedarf.entries()].sort((a, b) => a[0] - b[0]).map(([staerke, e]) =>
+    "<b>" + fmtMm(staerke) + " mm: " + meter(e.mitZugabe) + "</b> (ohne Zugabe " + meter(e.netto) +
+    (e.schraeg > 0.5 ? ", davon " + meter(e.schraeg) + " Schrägkante" : "") + ")");
+  return "<b>Umleimerbedarf</b> &ndash; " + teile.join(" &nbsp;&middot;&nbsp; ");
+}
+
+/* ---------- Zoomen & Verschieben in der Zeichnung ---------- */
+function aktiviereZoom(svg) {
+  const v0 = svg.viewBox.baseVal;
+  const start = { x: v0.x, y: v0.y, w: v0.width, h: v0.height };
+  let vb = { ...start };
+  const setze = () => svg.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h);
+  const begrenze = () => {
+    vb.x = Math.min(Math.max(vb.x, start.x), start.x + start.w - vb.w);
+    vb.y = Math.min(Math.max(vb.y, start.y), start.y + start.h - vb.h);
+  };
+
+  svg.addEventListener("wheel", e => {
+    e.preventDefault();
+    const r = svg.getBoundingClientRect();
+    const mx = vb.x + (e.clientX - r.left) / r.width * vb.w;   // Mausposition in
+    const my = vb.y + (e.clientY - r.top) / r.height * vb.h;   // Zeichnungskoordinaten
+    const f = e.deltaY < 0 ? 0.8 : 1.25;
+    const w = Math.min(Math.max(vb.w * f, start.w / 25), start.w);
+    const h = w * start.h / start.w;
+    vb = { x: mx - (mx - vb.x) * w / vb.w, y: my - (my - vb.y) * h / vb.h, w, h };
+    begrenze(); setze();
+  }, { passive: false });
+
+  let griff = null;
+  svg.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "mouse") return; // am Handy uebernehmen die normalen Fingergesten
+    griff = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y };
+    svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener("pointermove", e => {
+    if (!griff) return;
+    const r = svg.getBoundingClientRect();
+    vb.x = griff.vx - (e.clientX - griff.x) * vb.w / r.width;
+    vb.y = griff.vy - (e.clientY - griff.y) * vb.h / r.height;
+    begrenze(); setze();
+  });
+  const loslassen = () => { griff = null; };
+  svg.addEventListener("pointerup", loslassen);
+  svg.addEventListener("pointercancel", loslassen);
+  svg.addEventListener("dblclick", () => { vb = { ...start }; setze(); });
+
+  svg.zoomGanz = () => { vb = { ...start }; setze(); };
+}
+
+function zeichnePlatte(pl, L, B, rand, np, bz) {
+  const fs = Math.max(Math.min(L, B) / 46, 18);
+  const mBasis = fs * 2.4; // Rand im Bild fuer den Nullpunkt-Marker
+  let teileSvg = "";
+  const fahnen = []; // Teile, die zu klein fuer ihre Beschriftung sind
+
+  for (const t of pl.teile) {
+    const x = rand + t.x, y = rand + t.y;
+    const k = maschinenKoordinaten(t, x, y, L, B, np, bz);
+    const titel = "<title>" + esc(t.nr + " · " + t.name) + " — X " + fmtMm(k.x) + " / Y " + fmtMm(k.y) +
+         ", " + fmtMm(t.w) + " × " + fmtMm(t.h) + (t.rot ? ", gedreht " + t.rot + "°" : "") +
+         (t.schraege ? ", mit Schräge" : "") + (t.kante ? ", Kante: " + t.kante : "") + "</title>";
+    const poly = platzierungsPolygon(t, x, y);
+    if (poly)
+      teileSvg += '<polygon points="' + poly.map(q => q[0] + "," + q[1]).join(" ") +
+           '" fill="' + t.farbe + '" stroke="var(--teilRand)" stroke-width="2">' + titel + "</polygon>";
+    else
+      teileSvg += '<rect x="' + x + '" y="' + y + '" width="' + t.w + '" height="' + t.h +
+           '" fill="' + t.farbe + '" stroke="var(--teilRand)" stroke-width="2">' + titel + "</rect>";
+    teileSvg += '<circle cx="' + k.eckeX + '" cy="' + k.eckeY + '" r="' + fs * 0.22 + '" fill="var(--rot)"/>';
+    const be = beschriftung(t, x, y, fs, k);
+    teileSvg += be.svg;
+    if (!be.voll) fahnen.push({ t, k, mitteX: x + t.w / 2 });
+  }
+
+  const f = beschriftungsFahnen(fahnen, L, B, fs);
+  const mL = Math.max(mBasis, f.breiteLinks), mR = Math.max(mBasis, f.breiteRechts);
+  const mO = Math.max(mBasis, -f.obenY), mU = Math.max(mBasis, f.untenY - B);
+  const vbW = L + mL + mR, vbH = B + mO + mU;
+
+  let s = '<svg viewBox="' + (-mL) + " " + (-mO) + " " + vbW + " " + vbH +
+          '" xmlns="http://www.w3.org/2000/svg">';
+  s += '<rect x="' + (-mL) + '" y="' + (-mO) + '" width="' + vbW + '" height="' + vbH + '" fill="var(--zeichnung)"/>';
+  s += '<rect x="0" y="0" width="' + L + '" height="' + B +
+       '" fill="var(--platte)" stroke="var(--plattenRand)" stroke-width="3"/>';
+  if (rand > 0)
+    s += '<rect x="' + rand + '" y="' + rand + '" width="' + (L - 2 * rand) + '" height="' + (B - 2 * rand) +
+         '" fill="none" stroke="var(--nutzRand)" stroke-width="1.5" stroke-dasharray="14 10"/>';
+  s += schnittlinien(pl, L, rand, fs) + raeumSvg(pl, rand) + teileSvg + splitterSvg(pl, rand, fs) + f.svg;
+  s += nullpunktMarker(L, B, np, fs);
+  return s + "</svg>";
+}
+
+/* Raeumschnitte: die gefraeste Bahn in voller Breite als helle Flaeche, darin
+   die Mittellinie - so sieht man gleich, wie viel der Fraeser dort wegnimmt. */
+function raeumSvg(pl, rand) {
+  if (!pl.raeumWege || !pl.raeumWege.length) return "";
+  return pl.raeumWege.map(w => {
+    const r = w.breite / 2;
+    const titel = "<title>Räumschnitt, " + fmtMm(w.breite) + " mm breit</title>";
+    return '<line x1="' + (rand + w.x1) + '" y1="' + (rand + w.y1) + '" x2="' + (rand + w.x2) +
+      '" y2="' + (rand + w.y2) + '" stroke="var(--rot)" stroke-width="' + w.breite +
+      '" stroke-linecap="round" opacity=".22"/>' +
+      '<line x1="' + (rand + w.x1) + '" y1="' + (rand + w.y1) + '" x2="' + (rand + w.x2) +
+      '" y2="' + (rand + w.y2) + '" stroke="var(--rot)" stroke-width="' + Math.max(1.5, r * 0.18) +
+      '" stroke-linecap="round">' + titel + "</line>";
+  }).join("");
+}
+
+/* Splitterstellen ohne Raeumschnitt: der Spalt als kraeftiger Balken in der
+   Warnfarbe, ueber den Teilen. Im Massstab der Platte waere der Streifen selbst
+   (oft nur 2 mm) unsichtbar, darum mindestens fs * 0,6 breit. Gehoert nur in die
+   Zeichnung, nicht ins DXF - die Maschine soll davon nichts fraesen. */
+function splitterSvg(pl, rand, fs) {
+  if (!pl.splitterStellen || !pl.splitterStellen.length) return "";
+  return pl.splitterStellen.map(e => {
+    const mitte = rand + (e.von + e.bis) / 2;
+    const a = rand + e.q1, b = rand + e.q2;
+    const p = e.achse ? [a, mitte, b, mitte] : [mitte, a, mitte, b];
+    return '<line class="splitterMarke" x1="' + p[0] + '" y1="' + p[1] + '" x2="' + p[2] + '" y2="' + p[3] +
+      '" stroke="var(--splitter)" stroke-width="' + Math.max(e.bis - e.von, fs * 0.6) +
+      '" opacity=".9"><title>Splitter: ' + fmtMm(e.stehend) + " mm bleiben stehen (Spalt " +
+      fmtMm(e.spalt) + " mm)</title></line>";
+  }).join("");
+}
+
+// Durchgehende Trennschnitte der Plattensaege quer ueber die ganze Platte
+function schnittlinien(pl, L, rand, fs) {
+  if (!pl.streifen || !pl.streifen.length) return "";
+  const kanten = new Set();
+  for (const s of pl.streifen) { kanten.add(rand + s.y); kanten.add(rand + s.y + s.hoehe); }
+  return [...kanten].map(y =>
+    '<line x1="0" y1="' + y + '" x2="' + L + '" y2="' + y +
+    '" stroke="var(--rot)" stroke-width="2" stroke-dasharray="' + fs * 0.7 + " " + fs * 0.4 +
+    '" opacity=".75"><title>Trennschnitt</title></line>').join("");
+}
+
+/* Beschriftung fuer zu kleine Teile: Text neben der Platte, mit einer
+   duennen Linie zur Bezugsecke des Teils. Links und rechts getrennt
+   gestapelt, damit sich nichts ueberdeckt. */
+function beschriftungsFahnen(fahnen, L, B, fs) {
+  const leer = { svg: "", breiteLinks: 0, breiteRechts: 0, obenY: 0, untenY: B };
+  if (!fahnen.length) return leer;
+  const cfs = fs * 0.95, zh = cfs * 1.22, blockH = 3 * zh, luecke = cfs * 0.5;
+  const abstand = fs * 1.1;
+
+  const seite = (liste, istLinks) => {
+    if (!liste.length) return { svg: "", breite: 0, oben: 0, unten: B };
+    liste.sort((a, b) => a.k.eckeY - b.k.eckeY);
+    // von oben nach unten stapeln, ohne Ueberlappung
+    let y = -Infinity;
+    for (const fa of liste) {
+      y = Math.max(fa.k.eckeY - blockH / 2, y + blockH + luecke);
+      fa.labelY = y;
+    }
+    // sitzt der Stapel zu tief, alles gemeinsam nach oben schieben
+    const ueberstand = (liste[liste.length - 1].labelY + blockH) - (B + blockH);
+    if (ueberstand > 0) for (const fa of liste) fa.labelY -= ueberstand;
+
+    let breite = 0, svg = "";
+    for (const fa of liste) {
+      const zeilen = [
+        [fa.t.nr + " · " + fa.t.name + (fa.t.rot ? " ↻" + fa.t.rot + "°" : ""), 600],
+        [fmtMm(fa.t.w) + " × " + fmtMm(fa.t.h), 400],
+        ["X " + fmtMm(fa.k.x) + "  Y " + fmtMm(fa.k.y), 400]
+      ];
+      breite = Math.max(breite, ...zeilen.map(z => z[0].length * cfs * 0.56));
+      const tx = istLinks ? -abstand : L + abstand;
+      const anker = istLinks ? "end" : "start";
+      svg += '<line x1="' + (istLinks ? tx + cfs * 0.3 : tx - cfs * 0.3) + '" y1="' + (fa.labelY + blockH / 2) +
+             '" x2="' + fa.k.eckeX + '" y2="' + fa.k.eckeY +
+             '" stroke="var(--plattenRand)" stroke-width="1.6" stroke-dasharray="7 5"/>';
+      svg += '<circle cx="' + fa.k.eckeX + '" cy="' + fa.k.eckeY + '" r="' + fs * 0.16 +
+             '" fill="var(--plattenRand)"/>';
+      let ty = fa.labelY + cfs;
+      for (const [txt, gew] of zeilen) {
+        svg += '<text x="' + tx + '" y="' + ty + '" font-size="' + cfs + '" font-weight="' + gew +
+               '" font-family="system-ui,sans-serif" text-anchor="' + anker + '" fill="var(--dunkel)">' +
+               esc(txt) + "</text>";
+        ty += zh;
+      }
+    }
+    return { svg, breite: breite + abstand + cfs,
+             oben: liste[0].labelY - cfs, unten: liste[liste.length - 1].labelY + blockH + cfs };
+  };
+
+  const links = seite(fahnen.filter(fa => fa.mitteX < L / 2), true);
+  const rechts = seite(fahnen.filter(fa => fa.mitteX >= L / 2), false);
+  return {
+    svg: links.svg + rechts.svg,
+    breiteLinks: links.breite, breiteRechts: rechts.breite,
+    obenY: Math.min(links.oben, rechts.oben, 0),
+    untenY: Math.max(links.unten, rechts.unten, B)
+  };
+}
+
+// Roter Nullpunkt mit X- und Y-Pfeil, ausserhalb der Platte gezeichnet
+function nullpunktMarker(L, B, np, fs) {
+  const x0 = np[0] === "l" ? 0 : L, y0 = np[1] === "o" ? 0 : B;
+  const dx = np[0] === "l" ? 1 : -1, dy = np[1] === "o" ? 1 : -1;
+  const aussen = fs * 0.9, len = fs * 2.2, xA = x0 - dx * aussen, yA = y0 - dy * aussen;
+  let s = '<circle cx="' + x0 + '" cy="' + y0 + '" r="' + fs * 0.4 +
+          '" fill="none" stroke="var(--rot)" stroke-width="4"><title>Nullpunkt</title></circle>';
+  s += '<circle cx="' + x0 + '" cy="' + y0 + '" r="' + fs * 0.13 + '" fill="var(--rot)"/>';
+  s += '<line x1="' + x0 + '" y1="' + yA + '" x2="' + (x0 + dx * len) + '" y2="' + yA +
+       '" stroke="var(--rot)" stroke-width="4"/>';
+  s += '<polygon points="' + pfeilspitze(x0 + dx * len, yA, dx, 0, fs * 0.45) + '" fill="var(--rot)"/>';
+  s += '<text x="' + (x0 + dx * (len + fs * 0.9)) + '" y="' + (yA + fs * 0.38) +
+       '" font-size="' + fs * 1.05 + '" font-weight="700" text-anchor="middle" fill="var(--rot)">X</text>';
+  s += '<line x1="' + xA + '" y1="' + y0 + '" x2="' + xA + '" y2="' + (y0 + dy * len) +
+       '" stroke="var(--rot)" stroke-width="4"/>';
+  s += '<polygon points="' + pfeilspitze(xA, y0 + dy * len, 0, dy, fs * 0.45) + '" fill="var(--rot)"/>';
+  s += '<text x="' + xA + '" y="' + (y0 + dy * (len + fs * 0.8) + fs * 0.38) +
+       '" font-size="' + fs * 1.05 + '" font-weight="700" text-anchor="middle" fill="var(--rot)">Y</text>';
+  return s;
+}
+
+function pfeilspitze(x, y, dx, dy, g) {
+  const nx = -dy, ny = dx;
+  return (x + dx * g) + "," + (y + dy * g) + " " +
+         (x + nx * g * 0.6) + "," + (y + ny * g * 0.6) + " " +
+         (x - nx * g * 0.6) + "," + (y - ny * g * 0.6);
+}
+
+function beschriftung(t, x, y, fs, k) {
+  const cx = x + t.w / 2, cy = y + t.h / 2;
+  const stil = 'font-family="system-ui,sans-serif" text-anchor="middle" fill="var(--teilText)"';
+  const zeilen = [
+    [t.nr + " · " + t.name + (t.rot ? " ↻" + t.rot + "°" : ""), fs, 600],
+    [fmtMm(t.w) + " × " + fmtMm(t.h), fs * 0.9, 400],
+    ["X " + fmtMm(k.x) + "  Y " + fmtMm(k.y), fs * 0.85, 400]
+  ];
+  const maxBreite = z => Math.max(...z.map(l => l[0].length * l[1] * 0.56));
+  const gesHoehe = z => z.reduce((su, l) => su + l[1] * 1.3, 0);
+  const rendere = (z, gedreht) => {
+    let out = "", yZ = cy - gesHoehe(z) / 2 + z[0][1] * 0.9;
+    const dreh = gedreht ? ' transform="rotate(-90 ' + cx + " " + cy + ')"' : "";
+    for (const [txt, gr, gew] of z) {
+      out += '<text x="' + cx + '" y="' + yZ + '" font-size="' + gr + '" font-weight="' + gew +
+             '" ' + stil + dreh + ">" + esc(txt) + "</text>";
+      yZ += gr * 1.3;
+    }
+    return out;
+  };
+  // Alle drei Zeilen im Teil? Sonst nur die Nummer, der Rest kommt als Fahne daneben
+  for (const n of [3]) {
+    const z = zeilen.slice(0, n);
+    if (t.w >= maxBreite(z) * 1.08 && t.h >= gesHoehe(z) * 1.2) return { svg: rendere(z, false), voll: true };
+    if (t.h >= maxBreite(z) * 1.08 && t.w >= gesHoehe(z) * 1.2) return { svg: rendere(z, true), voll: true };
+  }
+  const klein = Math.min(fs, t.h * 0.7, t.w / 1.6);
+  if (klein >= fs * 0.4)
+    return { svg: '<text x="' + cx + '" y="' + (cy + klein * 0.35) + '" font-size="' + klein +
+             '" font-weight="600" ' + stil + ">" + t.nr + "</text>", voll: false };
+  return { svg: "", voll: false };
+}
+
+function maschinenPunkt(q, L, B, np) {
+  return [np[0] === "l" ? q[0] : L - q[0], np[1] === "o" ? q[1] : B - q[1]];
+}
+
+/* Die Raeumschnitte als eigene kleine Tabelle - sie werden vor allen Teilen
+   gefahren und stehen darum auch in der Belegung vor der Teileliste. */
+function raeumTabelle(pl, L, B, rand, np) {
+  if (!pl.raeumWege || !pl.raeumWege.length) return "";
+  let s = '<p class="hinweis"><b>Zuerst r&auml;umen</b> &ndash; ' + pl.raeumWege.length +
+    (pl.raeumWege.length === 1 ? " Bahn" : " Bahnen") + " mittig im Spalt, solange die Platte " +
+    "noch ganz ist. Danach bleibt an diesen Stellen nichts stehen.</p>" +
+    '<table class="belegung"><tr><th class="zahl">Bahn</th>' +
+    '<th class="zahl">von X</th><th class="zahl">von Y</th>' +
+    '<th class="zahl">nach X</th><th class="zahl">nach Y</th>' +
+    '<th class="zahl">L&auml;nge</th><th class="zahl">Breite</th></tr>';
+  pl.raeumWege.forEach((w, i) => {
+    const a = maschinenPunkt([rand + w.x1, rand + w.y1], L, B, np);
+    const z = maschinenPunkt([rand + w.x2, rand + w.y2], L, B, np);
+    s += '<tr><td class="zahl">' + (i + 1) +
+      '</td><td class="zahl">' + fmtMm(a[0]) + '</td><td class="zahl">' + fmtMm(a[1]) +
+      '</td><td class="zahl">' + fmtMm(z[0]) + '</td><td class="zahl">' + fmtMm(z[1]) +
+      '</td><td class="zahl">' + fmtMm(Math.hypot(z[0] - a[0], z[1] - a[1])) +
+      '</td><td class="zahl">' + fmtMm(w.breite) + "</td></tr>";
+  });
+  return s + "</table>";
+}
+
+function koordinatenTabelle(pl, L, B, rand, np, bz) {
+  const zeilen = teileInFolge(pl, L, B, rand, np, bz);
+  const mitSatz = zeilen.some(t => t.satz);
+  let s = raeumTabelle(pl, L, B, rand, np) +
+          '<table class="belegung"><tr><th class="zahl" title="In dieser Folge fräsen">Folge</th>' +
+          '<th>Nr.</th><th>Teil</th>' + (mitSatz ? "<th>Gruppe</th>" : "") +
+          '<th class="zahl">X</th><th class="zahl">Y</th>' +
+          '<th class="zahl">Maß in X</th><th class="zahl">Maß in Y</th><th>gedreht</th><th>Schräge</th></tr>';
+  zeilen.forEach((t, i) => {
+    s += '<tr><td class="zahl">' + (i + 1) +
+         '</td><td><span class="farbchip" style="background:' + t.farbe + '"></span> ' + t.nr +
+         "</td><td>" + esc(t.name) + "</td>" +
+         (mitSatz ? "<td>" + (t.satz
+            ? esc(t.satz) + (t.satzIndex ? ' <span class="elementNr">Nr.&nbsp;' + t.satzIndex + "</span>" : "")
+            : "–") + "</td>" : "") +
+         '<td class="zahl">' + fmtMm(t.kx) + '</td><td class="zahl">' + fmtMm(t.ky) +
+         '</td><td class="zahl">' + fmtMm(t.w) + '</td><td class="zahl">' + fmtMm(t.h) +
+         "</td><td>" + (t.rot ? "↻ " + t.rot + "°" : "–") +
+         "</td><td>" + (t.schraege ? "ja" : "–") + "</td></tr>";
+  });
+  s += "</table>" +
+    '<p class="hinweis erklaerung">Die Spalte <b>Folge</b> ist ' + (el("schnittart").value === "saege"
+      ? "die Arbeitsfolge an der S&auml;ge: Streifen f&uuml;r Streifen vom Nullpunkt aus."
+      : "die Fr&auml;sreihenfolge aus den Einstellungen &ndash; in dieser Folge stehen die Teile " +
+        "auch in der DXF-Datei.") + "</p>" +
+    '<p class="hinweis erklaerung">X/Y = Abstand vom Nullpunkt (' + ECKEN[np] + ') zur Bezugsecke ' +
+    ECKEN[bz || np] + " des Teils (roter Punkt). " +
+    "Ma&szlig;e wie gelegt: erst X-Richtung, dann Y-Richtung.</p>";
+  const schraege = zeilen.filter(t => t.schraege);
+  if (schraege.length) {
+    s += '<p class="hinweis"><b>Eckpunkte der Schr&auml;gteile</b> (X/Y vom Nullpunkt, in Zeichenreihenfolge):</p>';
+    for (const t of schraege) {
+      const punkte = platzierungsPolygon(t, rand + t.x, rand + t.y)
+        .map(q => maschinenPunkt(q, L, B, np))
+        .map(q => fmtMm(q[0]) + "/" + fmtMm(q[1])).join(" &nbsp;&rarr;&nbsp; ");
+      s += '<p class="hinweis">' + t.nr + " · " + esc(t.name) + ": &nbsp;" + punkte + "</p>";
+    }
+  }
+  return s;
+}
+
+/* ---------- DXF-Export (eine Datei je Platte, Koordinaten wie angezeigt) ---------- */
+function dxfZahl(z) { return String(Math.round(z * 1000) / 1000); }
+
+function dxfFuerPlatte(pl, L, B, rand, np, bz) {
+  const d = ["0", "SECTION", "2", "ENTITIES"];
+  const linie = (x1, y1, x2, y2, ebene) =>
+    d.push("0", "LINE", "8", ebene,
+           "10", dxfZahl(x1), "20", dxfZahl(y1), "30", "0",
+           "11", dxfZahl(x2), "21", dxfZahl(y2), "31", "0");
+  const kasten = (x, y, w, h, ebene) => {
+    linie(x, y, x + w, y, ebene);
+    linie(x + w, y, x + w, y + h, ebene);
+    linie(x + w, y + h, x, y + h, ebene);
+    linie(x, y + h, x, y, ebene);
+  };
+  kasten(0, 0, L, B, "PLATTE");
+  // Raeumschnitte stehen ganz vorn: sie werden zuerst gefahren, solange die
+  // Platte noch ganz ist und das Vakuum am besten haelt
+  for (const w of pl.raeumWege || []) {
+    const a = maschinenPunkt([rand + w.x1, rand + w.y1], L, B, np);
+    const z = maschinenPunkt([rand + w.x2, rand + w.y2], L, B, np);
+    linie(a[0], a[1], z[0], z[1], "RAEUMEN");
+  }
+  // Reihenfolge der Entitaeten = Fraesreihenfolge, damit die CAM-Software sie uebernehmen kann
+  for (const t of teileInFolge(pl, L, B, rand, np, bz)) {
+    const poly = platzierungsPolygon(t, rand + t.x, rand + t.y);
+    // Ecken des umschliessenden Rechtecks in Maschinenkoordinaten
+    const e1 = maschinenPunkt([rand + t.x, rand + t.y], L, B, np);
+    const e2 = maschinenPunkt([rand + t.x + t.w, rand + t.y + t.h], L, B, np);
+    const mx = Math.min(e1[0], e2[0]), my = Math.min(e1[1], e2[1]);
+    if (poly) {
+      const pkte = poly.map(q => maschinenPunkt(q, L, B, np));
+      for (let i = 0; i < pkte.length; i++) {
+        const a = pkte[i], z = pkte[(i + 1) % pkte.length];
+        linie(a[0], a[1], z[0], z[1], "TEILE");
+      }
+    } else {
+      kasten(mx, my, t.w, t.h, "TEILE");
+    }
+    const th = Math.min(t.w, t.h) * 0.12;
+    d.push("0", "TEXT", "8", "BESCHRIFTUNG",
+           "10", dxfZahl(mx + th * 0.5), "20", dxfZahl(my + th * 0.5), "30", "0",
+           "40", dxfZahl(th),
+           "1", t.nr + " " + t.name + " " + dxfZahl(t.w) + "x" + dxfZahl(t.h));
+  }
+  d.push("0", "ENDSEC", "0", "EOF");
+  return d.join("\r\n");
+}
+
+function speichereDxf(i) {
+  if (!letztesErgebnis) return;
+  const e = letztesErgebnis;
+  dateiGeben("platte-" + (i + 1) + ".dxf",
+             dxfFuerPlatte(e.platten[i], e.L, e.B, e.rand, e.np, e.bz),
+             "application/dxf", true);
+}
+
+function esc(t) {
+  return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/* ---------- Import ---------- */
+function importiere() {
+  const text = el("importText").value.trim();
+  if (!text) return;
+  let uebernommen = 0;
+  for (const zeile of text.split(/\r?\n/)) {
+    if (!zeile.trim()) continue;
+    const teileDerZeile = zeile.split(/[\t;]/).map(s => s.trim()).filter(s => s !== "");
+    if (!teileDerZeile.length) continue;
+    let name = "", zahlen = [];
+    for (const feld of teileDerZeile) {
+      const z = parseFloat(feld.replace(",", "."));
+      if (isFinite(z) && /^[\d.,]+$/.test(feld)) zahlen.push(z);
+      else if (!name) name = feld;
+    }
+    if (zahlen.length < 2) continue;
+    neueZeile({
+      name: name,
+      laenge: zahlen[0],
+      breite: zahlen[1],
+      anzahl: zahlen.length >= 3 ? Math.max(1, Math.round(zahlen[2])) : 1,
+      drehbar: true
+    });
+    uebernommen++;
+  }
+  if (uebernommen) {
+    el("importText").value = "";
+    speichern();
+  }
+}
+
+/* ---------- Start ---------- */
+function zeigeThema() {
+  const dunkel = document.documentElement.dataset.thema === "dunkel";
+  el("btnThema").textContent = dunkel ? "☀ Hell" : "☾ Dunkel";
+}
+el("btnThema").addEventListener("click", () => {
+  const neu = document.documentElement.dataset.thema === "dunkel" ? "hell" : "dunkel";
+  document.documentElement.dataset.thema = neu;
+  try { localStorage.setItem("zuschnitt-thema", neu); } catch (e) {}
+  zeigeThema();
+});
+zeigeThema();
+
+el("btnZeile").addEventListener("click", () => { neueZeile(); speichern(); });
+el("btnOptimieren").addEventListener("click", () => optimiere());
+el("btnDrucken").addEventListener("click", drucken);
+el("btnLeeren").addEventListener("click", async () => {
+  if (await frage("Wirklich alle Teile aus der Liste entfernen?")) {
+    teileListe.innerHTML = "";
+    neueZeile();
+    speichern();
+  }
+});
+/* Erklaerungen an/aus ist eine Vorliebe des Geraets, kein Projektwert -
+   deshalb liegt sie wie das Thema in einem eigenen Speicherschluessel. */
+function zeigeErklaerungen() {
+  document.body.classList.toggle("knapp", !el("erklaerungen").checked);
+}
+try {
+  if (localStorage.getItem("zuschnitt-erklaerungen") === "aus")
+    el("erklaerungen").checked = false;
+} catch (e) {}
+zeigeErklaerungen();
+el("erklaerungen").addEventListener("change", () => {
+  zeigeErklaerungen();
+  try {
+    localStorage.setItem("zuschnitt-erklaerungen", el("erklaerungen").checked ? "an" : "aus");
+  } catch (e) {}
+});
+
+el("btnImport").addEventListener("click", importiere);
+el("btnVorlage").addEventListener("click", () => {
+  el("vorlagenBox").open = true;
+  neueVorlage({ name: "", v: false, h: false, l: false, r: false, staerke: 2 });
+});
+el("btnVorlagenSortieren").addEventListener("click", () => {
+  sortiereVorlagen();
+  fuelleKantenAuswahl();
+  aktualisiereZeilen();
+  speichern();
+});
+el("btnVorlagenZurueck").addEventListener("click", async () => {
+  if (!await frage("Die Vorlagen wieder auf den Auslieferungsstand setzen?")) return;
+  vorlagenListe.innerHTML = "";
+  VORLAGEN_START.forEach(vl => neueVorlage(vl));
+  fuelleKantenAuswahl();
+  aktualisiereZeilen();
+  speichern();
+});
+vorlagenListe.addEventListener("input", () => { fuelleKantenAuswahl(); aktualisiereZeilen(); });
+vorlagenListe.addEventListener("change", () => { fuelleKantenAuswahl(); aktualisiereZeilen(); });
+
+el("projektAuswahl").addEventListener("change", e => projektWechseln(e.target.value));
+el("btnProjektNeu").addEventListener("click", async () => {
+  const name = ((await eingabe("Name für das neue Projekt:", "Neues Projekt")) || "").trim();
+  if (!name) return;
+  speichern();
+  aktivesProjekt = freierProjektName(name);
+  setzeDaten({ teile: [], abstandRegel: "nichts" });
+  speichern();
+  el("ergebnisKarte").style.display = "none";
+});
+el("btnProjektUmbenennen").addEventListener("click", async () => {
+  const name = ((await eingabe("Neuer Name für dieses Projekt:", aktivesProjekt)) || "").trim();
+  if (!name || name === aktivesProjekt) return;
+  const alles = alleProjekte();
+  delete alles.projekte[aktivesProjekt];
+  aktivesProjekt = freierProjektName(name);
+  alles.aktiv = aktivesProjekt;
+  try { localStorage.setItem(SPEICHER, JSON.stringify(alles)); } catch (e) {}
+  speichern();
+});
+el("btnProjektLoeschen").addEventListener("click", async () => {
+  if (!await frage("Projekt „" + aktivesProjekt + "“ mit allen Teilen löschen?")) return;
+  const alles = alleProjekte();
+  delete alles.projekte[aktivesProjekt];
+  try { localStorage.setItem(SPEICHER, JSON.stringify(alles)); } catch (e) {}
+  const rest = Object.keys(alles.projekte);
+  aktivesProjekt = rest[0] || "Mein Projekt";
+  setzeDaten(alles.projekte[aktivesProjekt] || { teile: [] });
+  speichern();
+  optimiereWennMoeglich();
+});
+el("btnExport").addEventListener("click", exportiereProjekt);
+el("btnImportDatei").addEventListener("click", () => el("importDatei").click());
+el("importDatei").addEventListener("change", e => {
+  if (e.target.files[0]) importiereProjekt(e.target.files[0]);
+  e.target.value = "";
+});
+
+// Beim Wechsel des Verfahrens den Abstand des verlassenen Verfahrens merken und
+// den des neuen zurueckholen - Fraeserdurchmesser und Saegeblatt sind verschiedene Welten
+el("schnittart").addEventListener("change", () => {
+  if (el("schnittart").value === letzteSchnittart) return;   // nur bei echtem Wechsel tauschen
+  letzteSchnittart = el("schnittart").value;
+  const saege = el("schnittart").value === "saege";
+  const feld = el("teileAbstand");
+  abstandGemerkt[saege ? "frei" : "saege"] = feld.value;
+  const zurueck = abstandGemerkt[saege ? "saege" : "frei"];
+  if (zurueck) feld.value = zurueck;
+  else if (saege) feld.value = "4";          // uebliche Schnittfuge eines Saegeblatts
+  zeigeModusFelder();
+});
+
+// Diese Einstellungen aendern das Ergebnis - direkt neu rechnen, damit man die
+// Wirkung (und die Fraeserpruefung) sofort sieht
+for (const id of ["plattenLaenge", "plattenBreite", "randAbstand", "teileAbstand",
+                  "nullpunkt", "bezugsecke", "schnittart", "fraeser", "abstandRegel",
+                  "luftZugabe", "stegBreite", "reihenfolge",
+                  "splitterMeiden", "raeumschnitte"])
+  el(id).addEventListener("change", () => { speichern(); optimiereWennMoeglich(); });
+
+// Auswahlfelder melden nur "change", Textfelder "input" - beides muss die Zeilen neu rechnen
+document.querySelector("main").addEventListener("change", () => { aktualisiereZeilen(); speichern(); });
+document.querySelector("main").addEventListener("input", aktualisiereZeilen);
+
+// Beim Oeffnen und nach jedem Projektwechsel direkt rechnen, damit die Ansicht sofort da ist
+function optimiereWennMoeglich() {
+  if (leseTeile().some(t => t.anzahl > 0 && t.laenge > 0 && t.breite > 0)) optimiere(true);
+  else el("ergebnisKarte").style.display = "none";
+}
+
+/* ---------- Als App auf dem Handy (seit 12.12.2026) ----------
+   Auf der eigenen Adresse (github.io) laesst sich die Seite installieren wie die
+   Kalorien-App: der Service Worker startet sie auch ohne Netz, das Selbst-Update laedt
+   beim Zurueckkehren in die App eine neuere Fassung nach. Im Claude-Rahmen und auf dem
+   Testserver bleibt beides aus (dort nur mit ?swtest), damit kein Zwischenspeicher
+   alte Fassungen ausliefert. */
+const alsApp = (() => {
+  let rahmen;
+  try { rahmen = window.self !== window.top; } catch (e) { rahmen = true; }
+  return !rahmen && window.isSecureContext && "serviceWorker" in navigator &&
+    (location.hostname.endsWith("github.io") || location.search.includes("swtest"));
+})();
+if (alsApp) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+let letzterBlick = 0;
+async function updatePruefen() {
+  if (!alsApp || Date.now() - letzterBlick < 60000) return;
+  letzterBlick = Date.now();
+  try {
+    const r = await fetch(location.pathname, { method: "HEAD", cache: "no-cache" });
+    const neu = Date.parse(r.headers.get("Last-Modified") || "");
+    const tippt = document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+    // nie mitten in einer Eingabe oder Rueckfrage neu laden - dann beim naechsten Mal
+    if (neu && neu > Date.parse(document.lastModified) + 1000 && !el("dialog").open && !tippt) {
+      speichern();
+      location.reload();
+    } else if (neu && neu > Date.parse(document.lastModified) + 1000) letzterBlick = 0;
+  } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) updatePruefen(); });
+window.addEventListener("focus", updatePruefen);
+
+laden();
+optimiereWennMoeglich();
+</script>
+</body>
+</html>
